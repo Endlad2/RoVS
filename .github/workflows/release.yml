@@ -904,18 +904,18 @@ jobs:
               echo "::warning::missing artifact for $2 ($1) — skipped"
             fi
           }
-          copy artifacts/client-linux-x86_64/client release-assets/client-linux-x86_64
-          copy artifacts/client-linux-arm64/client release-assets/client-linux-arm64
-          copy artifacts/client-linux-armv7/client release-assets/client-linux-armv7
-          copy artifacts/client-linux-i686/client release-assets/client-linux-i686
-          copy artifacts/client-windows-x86_64/client.exe release-assets/client-windows-x86_64.exe
-          copy artifacts/client-macos-x86_64/client release-assets/client-macos-x86_64
-          copy artifacts/librovs_ios_universal/librovs_ios_core.a release-assets/librovs_ios_core.a
-          copy artifacts/android-arm64-v8a/libclient.so release-assets/libclient-android-arm64-v8a.so
-          copy artifacts/android-armeabi-v7a/libclient.so release-assets/libclient-android-armeabi-v7a.so
-          copy artifacts/android-x86_64/libclient.so release-assets/libclient-android-x86_64.so
-          copy artifacts/server-linux-amd64/rovs release-assets/server-linux-amd64
-          copy artifacts/server-linux-arm64/rovs release-assets/server-linux-arm64
+          copy artifacts/client-linux-x86_64/client client-linux-x86_64
+          copy artifacts/client-linux-arm64/client client-linux-arm64
+          copy artifacts/client-linux-armv7/client client-linux-armv7
+          copy artifacts/client-linux-i686/client client-linux-i686
+          copy artifacts/client-windows-x86_64/client.exe client-windows-x86_64.exe
+          copy artifacts/client-macos-x86_64/client client-macos-x86_64
+          copy artifacts/librovs_ios_universal/librovs_ios_core.a librovs_ios_core.a
+          copy artifacts/android-arm64-v8a/libclient.so libclient-android-arm64-v8a.so
+          copy artifacts/android-armeabi-v7a/libclient.so libclient-android-armeabi-v7a.so
+          copy artifacts/android-x86_64/libclient.so libclient-android-x86_64.so
+          copy artifacts/server-linux-amd64/rovs server-linux-amd64
+          copy artifacts/server-linux-arm64/rovs server-linux-arm64
           test -n "$(ls -A release-assets)" || { echo "::error::no artifacts at all"; exit 1; }
           chmod +x release-assets/client-linux-x86_64 || true
           chmod +x release-assets/client-linux-arm64 || true
