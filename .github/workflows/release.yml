@@ -734,11 +734,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          profile: minimal
-          targets: x86_64-unknown-linux-musl
+      # rust-server/rust-toolchain.toml pins the channel AND its targets, so the
+      # toolchain must be installed from that pin — a plain `stable` + target
+      # leaves the pinned 1.97.1 without x86_64-musl std ("can't find crate for core").
+      - name: Install the pinned Rust toolchain with musl std
+        run: |
+          TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-server/rust-toolchain.toml)
+          echo "pinned toolchain: $TC"
+          rustup toolchain install "$TC" --profile minimal \
+            --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
 
       - name: Install zig and cargo-zigbuild
         uses: mlugg/setup-zig@v2
@@ -789,11 +793,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          profile: minimal
-          targets: aarch64-unknown-linux-musl
+      # rust-server/rust-toolchain.toml pins the channel AND its targets, so the
+      # toolchain must be installed from that pin — a plain `stable` + target
+      # leaves the pinned 1.97.1 without aarch64-musl std ("can't find crate for core").
+      - name: Install the pinned Rust toolchain with musl std
+        run: |
+          TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-server/rust-toolchain.toml)
+          echo "pinned toolchain: $TC"
+          rustup toolchain install "$TC" --profile minimal \
+            --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
 
       - name: Install zig and cargo-zigbuild
         uses: mlugg/setup-zig@v2
