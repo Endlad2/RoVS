@@ -716,6 +716,63 @@ jobs:
           name: librovs_ios_universal
           path: ios-artifacts/universal/librovs_ios_core.a
 
+  # ============= SERVER (swg-panel, static musl) =============
+  # rust-server is the swg-panel managed server: it needs the panel's `server-linux-<arch>` asset names.
+  # Built static (musl) through `cross`, which brings the C/C++ cross toolchain snmalloc-rs needs.
+  build-server-amd64:
+    name: Server linux amd64 (static)
+    runs-on: ubuntu-latest
+    needs: [check]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install cross
+        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+
+      - name: Build
+        run: cross build --release --target x86_64-unknown-linux-musl
+        working-directory: rust-server
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-amd64
+          path: rust-server/target/x86_64-unknown-linux-musl/release/rovs
+
+  build-server-arm64:
+    name: Server linux arm64 (static)
+    runs-on: ubuntu-latest
+    needs: [check]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install cross
+        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+
+      - name: Build
+        run: cross build --release --target aarch64-unknown-linux-musl
+        working-directory: rust-server
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-linux-arm64
+          path: rust-server/target/aarch64-unknown-linux-musl/release/rovs
+
   # ============= UPLOAD ASSETS TO RELEASE =============
   upload-assets:
     name: Upload Assets to Release
@@ -731,6 +788,8 @@ jobs:
       - build-android-armv7
       - build-android-x86_64
       - build-ios-universal
+      - build-server-amd64
+      - build-server-arm64
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout code
@@ -773,11 +832,15 @@ jobs:
           cp artifacts/android-arm64-v8a/libclient.so release-assets/libclient-android-arm64-v8a.so
           cp artifacts/android-armeabi-v7a/libclient.so release-assets/libclient-android-armeabi-v7a.so
           cp artifacts/android-x86_64/libclient.so release-assets/libclient-android-x86_64.so
+          cp artifacts/server-linux-amd64/rovs release-assets/server-linux-amd64
+          cp artifacts/server-linux-arm64/rovs release-assets/server-linux-arm64
           chmod +x release-assets/client-linux-x86_64 || true
           chmod +x release-assets/client-linux-arm64 || true
           chmod +x release-assets/client-linux-armv7 || true
           chmod +x release-assets/client-linux-i686 || true
           chmod +x release-assets/client-macos-x86_64 || true
+          chmod +x release-assets/server-linux-amd64 || true
+          chmod +x release-assets/server-linux-arm64 || true
       - name: Upload assets to release
         uses: softprops/action-gh-release@v2
         with:
