@@ -859,7 +859,10 @@ jobs:
       - build-ios-universal
       - build-server-amd64
       - build-server-arm64
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # `always()` on purpose: a cancelled macOS/iOS runner must not withhold the
+    # server and client binaries the panel and LaLune consume. Whatever did build
+    # is attached; a missing asset is reported instead of silently skipped.
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -891,18 +894,29 @@ jobs:
       - name: Prepare assets
         run: |
           mkdir -p release-assets
-          cp artifacts/client-linux-x86_64/client release-assets/client-linux-x86_64
-          cp artifacts/client-linux-arm64/client release-assets/client-linux-arm64
-          cp artifacts/client-linux-armv7/client release-assets/client-linux-armv7
-          cp artifacts/client-linux-i686/client release-assets/client-linux-i686
-          cp artifacts/client-windows-x86_64/client.exe release-assets/client-windows-x86_64.exe
-          cp artifacts/client-macos-x86_64/client release-assets/client-macos-x86_64
-          cp artifacts/librovs_ios_universal/librovs_ios_core.a release-assets/librovs_ios_core.a
-          cp artifacts/android-arm64-v8a/libclient.so release-assets/libclient-android-arm64-v8a.so
-          cp artifacts/android-armeabi-v7a/libclient.so release-assets/libclient-android-armeabi-v7a.so
-          cp artifacts/android-x86_64/libclient.so release-assets/libclient-android-x86_64.so
-          cp artifacts/server-linux-amd64/rovs release-assets/server-linux-amd64
-          cp artifacts/server-linux-arm64/rovs release-assets/server-linux-arm64
+          # Every asset is optional: a job the runner cancelled leaves no artifact,
+          # and one missing platform must not cost us the rest of the release.
+          copy() {  # copy <artifact path> <asset name>
+            if [ -f "$1" ]; then
+              cp "$1" "release-assets/$2"
+              echo "asset: $2"
+            else
+              echo "::warning::missing artifact for $2 ($1) — skipped"
+            fi
+          }
+          copy artifacts/client-linux-x86_64/client release-assets/client-linux-x86_64
+          copy artifacts/client-linux-arm64/client release-assets/client-linux-arm64
+          copy artifacts/client-linux-armv7/client release-assets/client-linux-armv7
+          copy artifacts/client-linux-i686/client release-assets/client-linux-i686
+          copy artifacts/client-windows-x86_64/client.exe release-assets/client-windows-x86_64.exe
+          copy artifacts/client-macos-x86_64/client release-assets/client-macos-x86_64
+          copy artifacts/librovs_ios_universal/librovs_ios_core.a release-assets/librovs_ios_core.a
+          copy artifacts/android-arm64-v8a/libclient.so release-assets/libclient-android-arm64-v8a.so
+          copy artifacts/android-armeabi-v7a/libclient.so release-assets/libclient-android-armeabi-v7a.so
+          copy artifacts/android-x86_64/libclient.so release-assets/libclient-android-x86_64.so
+          copy artifacts/server-linux-amd64/rovs release-assets/server-linux-amd64
+          copy artifacts/server-linux-arm64/rovs release-assets/server-linux-arm64
+          test -n "$(ls -A release-assets)" || { echo "::error::no artifacts at all"; exit 1; }
           chmod +x release-assets/client-linux-x86_64 || true
           chmod +x release-assets/client-linux-arm64 || true
           chmod +x release-assets/client-linux-armv7 || true
@@ -914,6 +928,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_tag.outputs.RELEASE_TAG }}
+          # fail_on_unmatched_files off: the set above is already the matched subset.
+          fail_on_unmatched_files: false
           files: release-assets/*
           token: ${{ secrets.GITHUB_TOKEN }}
         env:
@@ -922,6 +938,19 @@ jobs:
       - name: Update LATEST file
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
+          # LATEST is what every consumer (LaLune, installers, swg-panel) resolves to,
+          # so it only moves to a release that carries the FULL set — a release the
+          # macOS/iOS runner dropped out of must not become everybody's default.
+          missing=""
+          for f in client-linux-x86_64 client-windows-x86_64.exe client-macos-x86_64 \
+                   librovs_ios_core.a libclient-android-arm64-v8a.so \
+                   server-linux-amd64 server-linux-arm64; do
+            [ -f "release-assets/$f" ] || missing="$missing $f"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::LATEST not moved — release is incomplete:$missing"
+            exit 0
+          fi
           echo "${{ steps.get_tag.outputs.RELEASE_TAG }}" > LATEST
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
