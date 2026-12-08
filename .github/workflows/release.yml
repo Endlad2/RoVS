@@ -717,8 +717,9 @@ jobs:
           path: ios-artifacts/universal/librovs_ios_core.a
 
   # ============= SERVER (swg-panel, static musl) =============
-  # rust-server is the swg-panel managed server: it needs the panel's `server-linux-<arch>` asset names.
-  # Built static (musl) through `cross`, which brings the C/C++ cross toolchain snmalloc-rs needs.
+  # rust-server is the swg-panel managed server and must ship the panel's
+  # `server-linux-<arch>` asset names. Static musl via cargo-zigbuild — the same
+  # recipe rust-server/build_linux.sh uses (zig cc/c++ also builds snmalloc-rs).
   build-server-amd64:
     name: Server linux amd64 (static)
     runs-on: ubuntu-latest
@@ -733,11 +734,38 @@ jobs:
           profile: minimal
           targets: x86_64-unknown-linux-musl
 
-      - name: Install cross
-        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+      - name: Install zig and cargo-zigbuild
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-server/target
+          key: ${{ runner.os }}-cargo-server-amd64-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-server-amd64-
 
       - name: Build
-        run: cross build --release --target x86_64-unknown-linux-musl
+        # zig cc/c++ are handed to cc-rs explicitly: snmalloc-rs compiles C++, and a
+        # plain musl toolchain has no C++ driver.
+        run: |
+          mkdir -p "$RUNNER_TEMP/zigwrap"
+          printf '#!/bin/sh\nargs=()\nfor a in "$@"; do [ "${a#--target=}" = "$a" ] && args+=("$a"); done\nexec zig cc -target x86_64-linux-musl "${args[@]}"\n' > "$RUNNER_TEMP/zigwrap/cc"
+          printf '#!/bin/sh\nargs=()\nfor a in "$@"; do [ "${a#--target=}" = "$a" ] && args+=("$a"); done\nexec zig c++ -target x86_64-linux-musl "${args[@]}"\n' > "$RUNNER_TEMP/zigwrap/cxx"
+          printf '#!/bin/sh\nexec zig ar "$@"\n' > "$RUNNER_TEMP/zigwrap/ar"
+          chmod +x "$RUNNER_TEMP/zigwrap/"*
+          export CC_x86_64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/cc"
+          export CXX_x86_64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/cxx"
+          export AR_x86_64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/ar"
+          cargo zigbuild --release --target x86_64-unknown-linux-musl
         working-directory: rust-server
 
       - name: Upload artifacts
@@ -760,11 +788,36 @@ jobs:
           profile: minimal
           targets: aarch64-unknown-linux-musl
 
-      - name: Install cross
-        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+      - name: Install zig and cargo-zigbuild
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-server/target
+          key: ${{ runner.os }}-cargo-server-arm64-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-server-arm64-
 
       - name: Build
-        run: cross build --release --target aarch64-unknown-linux-musl
+        run: |
+          mkdir -p "$RUNNER_TEMP/zigwrap"
+          printf '#!/bin/sh\nargs=()\nfor a in "$@"; do [ "${a#--target=}" = "$a" ] && args+=("$a"); done\nexec zig cc -target aarch64-linux-musl "${args[@]}"\n' > "$RUNNER_TEMP/zigwrap/cc"
+          printf '#!/bin/sh\nargs=()\nfor a in "$@"; do [ "${a#--target=}" = "$a" ] && args+=("$a"); done\nexec zig c++ -target aarch64-linux-musl "${args[@]}"\n' > "$RUNNER_TEMP/zigwrap/cxx"
+          printf '#!/bin/sh\nexec zig ar "$@"\n' > "$RUNNER_TEMP/zigwrap/ar"
+          chmod +x "$RUNNER_TEMP/zigwrap/"*
+          export CC_aarch64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/cc"
+          export CXX_aarch64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/cxx"
+          export AR_aarch64_unknown_linux_musl="$RUNNER_TEMP/zigwrap/ar"
+          cargo zigbuild --release --target aarch64-unknown-linux-musl
         working-directory: rust-server
 
       - name: Upload artifacts
