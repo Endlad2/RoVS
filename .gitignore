@@ -1,0 +1,23 @@
+# Rust build output
+/rust-client/target/
+/rust-server/target/
+/ios-core/target/
+**/*.rs.bk
+
+# Android / Gradle
+/app/build/
+/build/
+/.gradle/
+/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local logs
+*.log

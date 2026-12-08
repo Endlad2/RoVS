@@ -1,0 +1,7 @@
+package rovs.censorship.ru.ui.v2
+
+private const val PREVIEW_VERSION = "V2.5.0"
+
+/*
+Previews disabled because screens require active Android Context / SettingsStore instances.
+*/

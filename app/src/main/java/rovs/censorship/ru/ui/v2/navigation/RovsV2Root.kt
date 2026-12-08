@@ -1,0 +1,339 @@
+package rovs.censorship.ru.ui.v2.navigation
+
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import rovs.censorship.ru.AppReleaseInfo
+import rovs.censorship.ru.BuildConfig
+import rovs.censorship.ru.RovsConstants
+import rovs.censorship.ru.DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
+import rovs.censorship.ru.SettingsStore
+import rovs.censorship.ru.DeploySettingsSnapshot
+import rovs.censorship.ru.SubscriptionSync
+import rovs.censorship.ru.TunnelManager
+import rovs.censorship.ru.UPDATE_CHECK_NEVER
+import rovs.censorship.ru.UPDATE_DIALOG_ACTION_POSTPONED
+import rovs.censorship.ru.UPDATE_DIALOG_ACTION_UPDATE
+import rovs.censorship.ru.fetchLatestReleaseInfo
+import rovs.censorship.ru.isNewerVersion
+import rovs.censorship.ru.showRaisedToast
+import rovs.censorship.ru.updateIntervalHoursToMillis
+import rovs.censorship.ru.ui.v2.components.V2BottomBar
+import rovs.censorship.ru.ui.v2.components.V2Tab
+import rovs.censorship.ru.ui.v2.design.RovsV2Theme
+import rovs.censorship.ru.ui.v2.design.V2Sizes
+import rovs.censorship.ru.ui.v2.design.V2Theme
+import rovs.censorship.ru.ui.v2.design.V2Transitions
+import rovs.censorship.ru.ui.v2.dialogs.V2AppUpdateDialog
+import rovs.censorship.ru.ui.v2.dialogs.V2ResourceHud
+import rovs.censorship.ru.ui.v2.dialogs.V2ResourceSheet
+import rovs.censorship.ru.ui.v2.dialogs.V2VersionSheet
+import rovs.censorship.ru.ui.v2.screens.connection.V2ConnectionScreen
+import rovs.censorship.ru.ui.v2.screens.deploy.V2DeployScreen
+import rovs.censorship.ru.ui.v2.screens.logs.V2LogsScreen
+import rovs.censorship.ru.ui.v2.screens.routing.V2RoutingScreen
+import rovs.censorship.ru.ui.v2.screens.settings.V2AboutScreen
+import rovs.censorship.ru.ui.v2.screens.settings.V2SettingsScreen
+import rovs.censorship.ru.ui.v2.screens.settings.HappTunnelScreen
+import rovs.censorship.ru.ui.v2.screens.settings.HappSettingsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private const val OVERLAY_SETTINGS = "settings"
+private const val OVERLAY_ABOUT = "about"
+
+@Composable
+fun RovsV2Root(
+    settingsStore: SettingsStore,
+    onVkAuthRequested: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val themeMode by settingsStore.themeMode.collectAsStateWithLifecycle(initialValue = RovsConstants.Theme.MODE_SYSTEM)
+    val isSystemDark = isSystemInDarkTheme()
+    val isDark = when (themeMode) {
+        RovsConstants.Theme.MODE_LIGHT -> false
+        RovsConstants.Theme.MODE_DARK -> true
+        else -> isSystemDark
+    }
+    RovsV2Theme(
+        darkTheme = isDark,
+        themePalette = "nordic_slate",
+    ) {
+        val colors = V2Theme.colors
+        val context = LocalContext.current.applicationContext
+        val scope = rememberCoroutineScope()
+        val ownerMode by settingsStore.uiOwnerMode.collectAsStateWithLifecycle(initialValue = false)
+        val deployStore = remember(context) { SettingsStore(context, deployScope = true) }
+        // Keep this store's own snapshot ready, without reviving a saved form from another VPS.
+        val deploySettings by deployStore.deploySettingsSnapshot.collectAsStateWithLifecycle(DeploySettingsSnapshot())
+        val participantShowLogs by settingsStore.participantShowLogs.collectAsStateWithLifecycle(false)
+        val tabs = remember(ownerMode, participantShowLogs) {
+            V2Tab.entries.filter { tab ->
+                when (tab) {
+                    V2Tab.Deploy -> ownerMode
+                    V2Tab.Logs -> ownerMode || participantShowLogs
+                    else -> true
+                }
+            }
+        }
+        var selectedTabName by rememberSaveable { mutableStateOf(V2Tab.Connection.name) }
+        val tabStateHolder = rememberSaveableStateHolder()
+        var overlay by rememberSaveable { mutableStateOf<String?>(null) }
+        var profilePickerRequest by rememberSaveable { mutableIntStateOf(0) }
+        var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+        var showVersionSheet by rememberSaveable { mutableStateOf(false) }
+        var showResourceSheet by rememberSaveable { mutableStateOf(false) }
+        var floatingHudEnabled by rememberSaveable { mutableStateOf(false) }
+        val version = remember { "V ${BuildConfig.VERSION_NAME.removePrefix("v").substringBefore('-')}" }
+        val currentVersion = remember { "v${BuildConfig.VERSION_NAME.removePrefix("v").substringBefore('-')}" }
+        val selectedTab = remember(tabs, selectedTabName) {
+            tabs.firstOrNull { it.name == selectedTabName } ?: tabs.first()
+        }
+
+        LaunchedEffect(selectedTab) {
+            selectedTabName = selectedTab.name
+            if (selectedTab == V2Tab.Logs) TunnelManager.clearUnreadErrors()
+        }
+
+        LaunchedEffect(Unit) {
+            val intervalHours = settingsStore.updateCheckIntervalHours.first()
+            if (intervalHours == UPDATE_CHECK_NEVER) return@LaunchedEffect
+
+            val intervalMillis = updateIntervalHoursToMillis(intervalHours)
+                ?: updateIntervalHoursToMillis(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
+                ?: 12L * 60L * 60L * 1000L
+
+            suspend fun runUpdateCheck(reason: String) {
+                val checkedAt = System.currentTimeMillis()
+                val release = fetchLatestReleaseInfo(currentVersion)
+                settingsStore.saveUpdateState(
+                    lastCheckAt = checkedAt,
+                    latestVersion = release?.versionTag ?: "",
+                    error = if (release == null) "Не удалось проверить" else "",
+                )
+                if (release == null) return
+
+                val hasUpdate = isNewerVersion(currentVersion, release.versionTag)
+                val postponeVersion = settingsStore.updatePostponeVersion.first()
+                val postponeUntil = settingsStore.updatePostponeUntil.first()
+                val isPostponed = postponeVersion == release.versionTag && checkedAt < postponeUntil
+                if (hasUpdate && !isPostponed) {
+                    settingsStore.saveUpdateDialogShown(release.versionTag, checkedAt)
+                    pendingRelease = release
+                }
+            }
+
+            runUpdateCheck("startup")
+            while (isActive) {
+                val now = System.currentTimeMillis()
+                val lastCheck = settingsStore.updateLastCheckAt.first()
+                val waitMs = (lastCheck + intervalMillis - now).coerceAtLeast(intervalMillis)
+                delay(waitMs)
+                if (isActive) runUpdateCheck("periodic")
+            }
+        }
+
+        if (showVersionSheet) {
+            V2VersionSheet(
+                version = version,
+                onDismiss = { showVersionSheet = false },
+            )
+        }
+
+        if (showResourceSheet) {
+            V2ResourceSheet(
+                floatingHudEnabled = floatingHudEnabled,
+                onToggleFloatingHud = { floatingHudEnabled = it },
+                onDismiss = { showResourceSheet = false },
+            )
+        }
+
+        pendingRelease?.let { release ->
+            V2AppUpdateDialog(
+                release = release,
+                onPostpone = {
+                    pendingRelease = null
+                    context.showRaisedToast("Обновление отложено на 24 часа.", Toast.LENGTH_SHORT)
+                    scope.launch {
+                        val now = System.currentTimeMillis()
+                        settingsStore.saveUpdatePostpone(
+                            version = release.versionTag,
+                            until = now + 24L * 60L * 60L * 1000L,
+                        )
+                        settingsStore.saveUpdateDialogAction(
+                            version = release.versionTag,
+                            action = UPDATE_DIALOG_ACTION_POSTPONED,
+                            actedAt = now,
+                        )
+                    }
+                },
+                onUpdate = {
+                    pendingRelease = null
+                    scope.launch {
+                        settingsStore.saveUpdateDialogAction(
+                            version = release.versionTag,
+                            action = UPDATE_DIALOG_ACTION_UPDATE,
+                            actedAt = System.currentTimeMillis(),
+                        )
+                        openReleaseUrl(context, release.releaseUrl)
+                    }
+                },
+            )
+        }
+
+        BackHandler(enabled = overlay != null) {
+            overlay = when (overlay) {
+                OVERLAY_ABOUT -> OVERLAY_SETTINGS
+                else -> null
+            }
+        }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .windowInsetsPadding(WindowInsets.systemBars),
+        ) {
+            AnimatedContent(
+                targetState = overlay,
+                transitionSpec = {
+                    val initialDepth = when (initialState) {
+                        OVERLAY_ABOUT -> 2
+                        OVERLAY_SETTINGS -> 1
+                        else -> 0
+                    }
+                    val targetDepth = when (targetState) {
+                        OVERLAY_ABOUT -> 2
+                        OVERLAY_SETTINGS -> 1
+                        else -> 0
+                    }
+                    V2Transitions.overlayTransition(isDeeper = targetDepth > initialDepth)
+                },
+                label = "v2_overlay_transition",
+                modifier = Modifier.fillMaxSize(),
+            ) { currentOverlay ->
+                when (currentOverlay) {
+                    OVERLAY_SETTINGS -> HappSettingsScreen(
+                        settingsStore = settingsStore,
+                        version = version,
+                        onBack = { overlay = null },
+                        onAbout = { overlay = OVERLAY_ABOUT },
+                        onOpenResourceMonitor = { showResourceSheet = true },
+                        onVersionClick = { showVersionSheet = true },
+                    )
+
+                    OVERLAY_ABOUT -> V2AboutScreen(
+                        version = version,
+                        onBack = { overlay = OVERLAY_SETTINGS },
+                    )
+
+                    else -> Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).imePadding()) {
+                            key(selectedTab) {
+                                val tab = selectedTab
+                                tabStateHolder.SaveableStateProvider(key = tab.name) {
+                                    when (tab) {
+                                        V2Tab.Connection -> V2ConnectionScreen(
+                                            settingsStore = settingsStore,
+                                            version = version,
+                                            onSettings = { overlay = OVERLAY_SETTINGS },
+                                            onVersionClick = { showVersionSheet = true },
+                                            onOpenResourceMonitor = { showResourceSheet = true },
+                                            profilePickerRequest = profilePickerRequest,
+                                            onInvalidConfiguration = {
+                                                selectedTabName = V2Tab.Tunnel.name
+                                            },
+                                        )
+
+                                        V2Tab.Tunnel -> HappTunnelScreen(settingsStore, version, { overlay = OVERLAY_SETTINGS }, onVkAuthRequested)
+
+                                        V2Tab.Logs -> V2LogsScreen(
+                                            version = version,
+                                            onSettings = { overlay = OVERLAY_SETTINGS },
+                                            onVersionClick = { showVersionSheet = true },
+                                        )
+
+                                        V2Tab.Deploy -> V2DeployScreen(
+                                            settingsStore = deployStore,
+                                            savedSettings = deploySettings,
+                                            version = version,
+                                            onSettings = { overlay = OVERLAY_SETTINGS },
+                                            onVersionClick = { showVersionSheet = true },
+                                        )
+
+                                        V2Tab.Routing -> V2RoutingScreen(
+                                            settingsStore = settingsStore,
+                                            version = version,
+                                            onSettings = { overlay = OVERLAY_SETTINGS },
+                                            onVersionClick = { showVersionSheet = true },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        V2BottomBar(
+                            selected = selectedTab,
+                            onSelect = { tab ->
+                                selectedTabName = tab.name
+                            },
+                            tabs = tabs,
+                            modifier = Modifier.padding(
+                                horizontal = V2Sizes.ScreenPadding,
+                                vertical = 8.dp,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            V2ResourceHud(
+                visible = floatingHudEnabled,
+                onClick = { showResourceSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 76.dp),
+            )
+        }
+    }
+}
+
+private fun openReleaseUrl(context: Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        context.showRaisedToast("Не удалось открыть ссылку", Toast.LENGTH_SHORT)
+    }
+}
+
