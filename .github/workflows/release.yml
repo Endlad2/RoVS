@@ -19,11 +19,10 @@ permissions:
   security-events: read
   statuses: read
 
-# One release build at a time: a newer push supersedes an older run instead of
-# queueing behind it (17 jobs x 3 stale runs would otherwise starve the runners).
+# Finish the active release build before starting another run.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
