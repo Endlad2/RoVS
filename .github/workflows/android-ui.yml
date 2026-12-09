@@ -18,8 +18,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-37'
+      - name: Install Android SDK platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --version
+          sdkmanager 'platforms;android-37' 'platform-tools'
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile Android application and tests
         run: bash gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin --no-daemon
