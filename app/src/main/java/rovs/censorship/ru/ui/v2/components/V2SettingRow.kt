@@ -69,13 +69,13 @@ fun V2SettingRow(
         color = colors.bottomSurface,
         shape = V2Shapes.Row,
         borderColor = null,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         onClick = onClick,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp),
+                .heightIn(min = 52.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -85,7 +85,7 @@ fun V2SettingRow(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontFamily = V2BodyFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                 ),
                 color = if (enabled) colors.textPrimary else colors.textMuted,
             )
@@ -109,7 +109,7 @@ fun V2Switch(
         if (userToggle) { delay(300); userToggle = false }
     }
     val thumbOffset by animateFloatAsState(
-        targetValue = if (checked) 22f else 0f,
+        targetValue = if (checked) 20f else 0f,
         animationSpec = if (userToggle) spring(dampingRatio = 0.8f, stiffness = 500f) else androidx.compose.animation.core.snap(),
         label = "v2-switch-thumb",
     )
@@ -117,8 +117,8 @@ fun V2Switch(
         animationSpec = if (userToggle) androidx.compose.animation.core.tween(180) else androidx.compose.animation.core.snap(),
         targetValue = when {
             !enabled -> colors.field
-            checked -> colors.accent
-            else -> if(light) Color(0xFFD9E8FB) else colors.textSecondary.copy(alpha = 0.28f)
+            checked -> colors.contrast
+            else -> colors.field
         },
         label = "v2-switch-track",
     )
@@ -126,8 +126,8 @@ fun V2Switch(
         animationSpec = if (userToggle) androidx.compose.animation.core.tween(180) else androidx.compose.animation.core.snap(),
         targetValue = when {
             !enabled -> colors.textMuted
-            checked -> Color.White
-            else -> if(light) Color(0xFF709CD1) else colors.textSecondary
+            checked -> colors.onContrast
+            else -> colors.textSecondary
         },
         label = "v2-switch-thumb-color",
     )
@@ -138,7 +138,6 @@ fun V2Switch(
             .height(28.dp)
             .clip(V2Shapes.Pill)
             .background(trackColor)
-            .border(1.dp, if(checked || light) colors.accent.copy(alpha = 0.65f) else colors.textSecondary.copy(alpha = 0.6f), V2Shapes.Pill)
             .toggleable(
                 value = checked,
                 role = Role.Switch,
@@ -146,13 +145,13 @@ fun V2Switch(
                 indication = null,
                 enabled = enabled,
             ) { userToggle = true; onCheckedChange(it) }
-            .padding(4.dp),
+            .padding(3.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset.dp)
-                .size(18.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(thumbColor),
         )

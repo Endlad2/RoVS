@@ -103,6 +103,9 @@ fun V2SettingsScreen(
     onBack: () -> Unit,
     onAbout: () -> Unit,
     onVkAuthRequested: () -> Unit = {},
+    onOpenTunnelSettings: () -> Unit = {},
+    onOpenResourceMonitor: () -> Unit = {},
+    onVersionClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current.applicationContext
@@ -115,6 +118,7 @@ fun V2SettingsScreen(
     val activeProfile = tunnelAuthSettings.profile
     val rovsLinkMode = tunnelAuthSettings.rovsLinkMode
     val participantMode = rovsLinkMode
+    val ownerMode by settingsStore.uiOwnerMode.collectAsStateWithLifecycle(false)
 
     val activeFingerprint by settingsStore.selectedFingerprint.collectAsStateWithLifecycle(
         initialValue = RovsConstants.Tunnel.DEFAULT_FINGERPRINT,
@@ -250,7 +254,7 @@ fun V2SettingsScreen(
     val workModeOptions = if (participantMode && linkHashes.isNotEmpty()) {
         listOf("Капча", "Авто")
     } else {
-        listOf("Капча", "Авто", "Авто ВК")
+        listOf("Капча", "Авто", "Авто ВК", "VK Workspace")
     }
 
     fun hashModeKey(label: String): String = when (label) {
@@ -266,12 +270,14 @@ fun V2SettingsScreen(
     }
 
     fun workModeKey(label: String): String = when (label) {
+        "VK Workspace" -> RovsConstants.VkAuth.MODE_WORKSPACE
         "Авто" -> RovsConstants.VkAuth.MODE_CALLS
         "Авто ВК" -> RovsConstants.VkAuth.MODE_AUTO_JS
         else -> RovsConstants.VkAuth.MODE_CAPTCHA
     }
 
     fun workModeLabel(mode: String): String = when (mode) {
+        RovsConstants.VkAuth.MODE_WORKSPACE -> "VK Workspace"
         RovsConstants.VkAuth.MODE_CALLS -> "Авто"
         RovsConstants.VkAuth.MODE_AUTO_JS -> "Авто ВК"
         else -> "Капча"
@@ -375,6 +381,23 @@ fun V2SettingsScreen(
             )
 
             V2SettingsSection("Подключение")
+
+            V2DropdownSetting(
+                title = "Режим интерфейса",
+                value = if (ownerMode) "Владелец" else "Участник",
+                options = listOf("Владелец", "Участник"),
+                onSelected = { label -> scope.launch { settingsStore.saveUiOwnerMode(label == "Владелец") } },
+            )
+            if (!ownerMode) {
+                V2SwitchSetting(
+                    title = "Показывать вкладку «Логи»",
+                    checked = participantShowLogs,
+                    onCheckedChange = { checked -> scope.launch { settingsStore.saveParticipantShowLogs(checked) } },
+                )
+            }
+            V2ActionSetting(title = "Туннель", action = "Настроить", onAction = onOpenTunnelSettings)
+            V2ActionSetting(title = "Монитор ресурсов", action = "Открыть", onAction = onOpenResourceMonitor)
+            V2ActionSetting(title = "Версия и обновления", action = "Открыть", onAction = onVersionClick)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

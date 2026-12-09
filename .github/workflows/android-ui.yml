@@ -1,0 +1,26 @@
+name: Android UI compile
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - '.github/workflows/android-ui.yml'
+      - 'scripts/ci-android-sdk.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK
+        run: bash scripts/ci-android-sdk.sh
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Android application and tests
+        run: bash gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin --no-daemon

@@ -371,34 +371,138 @@ fun V2ConnectionScreen(
         (tunnelRunning || isStarting || autoPausedForWifi || !cooldownActive || !configurationValid)
     val activeVisual = tunnelRunning || isStarting || autoPausedForWifi || tunnelStopping
 
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        V2TopBar(version = version, onSettings = onSettings, actions = {
-            V2CircleIconButton(iconPainter = painterResource(R.drawable.ic_v2_plus), contentDescription = "Добавить профиль", onClick = { showAddChoiceDialog = true })
-        })
-        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.CircleShape,
-                color = colors.accentSoft, modifier = Modifier.size(204.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-            androidx.compose.material3.Surface(onClick = { toggleTunnel() }, enabled = canToggle, shape = androidx.compose.foundation.shape.CircleShape,
-                color = if(activeVisual) colors.accent else colors.flower,
-                border = androidx.compose.foundation.BorderStroke(2.dp, colors.accent.copy(alpha = 0.65f)), modifier = Modifier.size(172.dp)) {
-                Column(verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    val buttonText = colors.onAccent
-                    Icon(androidx.compose.material.icons.Icons.Outlined.PowerSettingsNew, if(activeVisual) "Отключить" else "Подключить", tint = buttonText, modifier = Modifier.size(56.dp))
-                    Text(when { profileChecking -> "Проверка…"; tunnelStopping -> "Остановка…"; isStarting -> "Подключение…"; autoPausedForWifi -> "Пауза Wi-Fi"; tunnelRunning -> "Подключено"; else -> "Отключено" },
-                        fontSize = 13.sp, color = buttonText, modifier = Modifier.padding(top = 10.dp))
-                    if(tunnelRunning) Text(formatTunnelUptime(uptimeSeconds), fontSize = 13.sp, color = buttonText, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
-                }
-            }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = V2Sizes.ScreenPadding),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            V2TopBar(
+                version = version,
+                onSettings = onSettings,
+                onVersionClick = onVersionClick,
+                actions = {
+                    V2CircleIconButton(
+                        icon = Icons.Filled.Speed,
+                        contentDescription = "Замер ресурсов",
+                        onClick = onOpenResourceMonitor,
+                    )
+                    V2CircleIconButton(
+                        iconPainter = painterResource(R.drawable.ic_v2_plus),
+                        contentDescription = "Добавить профиль",
+                        onClick = { showAddChoiceDialog = true },
+                    )
+                },
+            )
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            V2FlowerButton(
+                connected = activeVisual,
+                enabled = canToggle,
+                onClick = { toggleTunnel() },
+            )
+            Text(
+                text = when {
+                    profileChecking -> "Проверка…"
+                    tunnelStopping -> "Остановка…"
+                    isStarting -> "Подключение…"
+                    autoPausedForWifi -> "Пауза Wi-Fi"
+                    tunnelRunning -> "Подключено"
+                    else -> "Отключено"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = V2Spacing.Xxl),
+            )
+            Text(
+                text = connectionHint(
+                    running = tunnelRunning,
+                    starting = isStarting,
+                    stopping = tunnelStopping,
+                    autoPaused = autoPausedForWifi,
+                    cooldown = cooldownActive,
+                    uptimeSeconds = uptimeSeconds,
+                    configurationValid = configurationValid,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = V2Spacing.Xs),
+            )
         }
-        val batterySaving by rovs.censorship.ru.BatterySaver.active.collectAsStateWithLifecycle()
-        if (batterySaving && tunnelRunning) Text(rovs.censorship.ru.BatterySaver.BADGE, color = colors.warning, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-        HappServerList(settingsStore, activeProfile, tunnelBusy, { creatingProfile = false; editingProfile = it }, Modifier.weight(1f).padding(bottom = 8.dp))
-    }
-    if(showProfileDialog) androidx.compose.ui.window.Dialog(onDismissRequest = { showProfileDialog = false }) {
-        V2ProfilePickerMenu(settingsStore, activeProfile, profileNames, occupiedProfiles, profileSubscriptions, tunnelBusy, { showProfileDialog = false }, { creatingProfile = false; editingProfile = it })
+
+            val batterySaving by rovs.censorship.ru.BatterySaver.active.collectAsStateWithLifecycle()
+            if (batterySaving && tunnelRunning) {
+                Text(rovs.censorship.ru.BatterySaver.BADGE, color = colors.warning,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = V2Spacing.Sm))
+            }
+            V2ProfileCard(
+                name = if (activeProfile in occupiedProfiles) {
+                    profileDisplayName(activeProfile, profileNames, profileSubscriptions)
+                } else {
+                    "Нет профилей"
+                },
+                profileIndex = activeProfile,
+                expanded = showProfileDialog,
+                onClick = { showProfileDialog = !showProfileDialog },
+                modifier = Modifier.padding(bottom = V2Spacing.Sm),
+            )
+        }
+
+        if (showProfileDialog) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showProfileDialog = false },
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showProfileDialog,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 74.dp),
+            enter = fadeIn(animationSpec = tween(180)) +
+                    slideInVertically(
+                        initialOffsetY = { it / 4 },
+                        animationSpec = tween(180),
+                    ),
+            exit = fadeOut(animationSpec = tween(140)) +
+                    slideOutVertically(
+                        targetOffsetY = { it / 6 },
+                        animationSpec = tween(140),
+                    ),
+        ) {
+            V2ProfilePickerMenu(
+                modifier = Modifier.fillMaxWidth(),
+                settingsStore = settingsStore,
+                activeProfile = activeProfile,
+                profileNames = profileNames,
+                occupiedProfiles = occupiedProfiles,
+                profileSubscriptions = profileSubscriptions,
+                tunnelBusy = tunnelBusy,
+                onDismiss = { showProfileDialog = false },
+                onEditProfile = {
+                    creatingProfile = false
+                    editingProfile = it
+                },
+            )
+        }
     }
 
     V2AddProfileMenu(

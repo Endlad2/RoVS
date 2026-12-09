@@ -28,10 +28,6 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   WORKING_DIR: rust-client
-  # ios-core лежит РЯДОМ с rust-client, shared/ тоже рядом.
-  # Поэтому сборка идёт прямо из ios-core, а patch-пути в его Cargo.toml —
-  # ../rust-client/vendor/... и ../shared/... — резолвятся корректно.
-  IOS_WORKING_DIR: ios-core
   NDK_VERSION: r26d
   ANDROID_PLATFORM: 26
 
@@ -66,37 +62,6 @@ jobs:
       - name: Compile CLI regression tests
         run: cargo test --release --no-run
         working-directory: ${{ env.WORKING_DIR }}
-
-  # ============= CHECK ios-core =============
-  check-ios-core:
-    name: Check ios-core (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          profile: minimal
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-check-ios-core-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-check-ios-core-
-      - name: Cargo check (ios-core staticlib)
-        run: cargo check --release
-        working-directory: ${{ env.IOS_WORKING_DIR }}
-
-      - name: Test iOS core lifecycle
-        run: cargo test --release session_lifecycle_tests
-        working-directory: ${{ env.IOS_WORKING_DIR }}
 
   # ============= LINUX x86_64 =============
   build-linux:
@@ -305,84 +270,6 @@ jobs:
           path: ${{ env.WORKING_DIR }}/target/x86_64-pc-windows-msvc/release/client.exe
           if-no-files-found: error
 
-  # ============= MACOS =============
-  build-macos:
-    name: macOS
-    runs-on: macos-latest
-    needs: [check]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          profile: minimal
-          targets: x86_64-apple-darwin
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-macos-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-macos-
-      - name: Replace tun.rs with Apple stub
-        run: |
-          cat > rust-client/tun.rs <<'EOF'
-          use anyhow::{Result, bail};
-          use std::fs::File;
-          use tokio_util::sync::CancellationToken;
-
-          /// Stub implementation of `FdReceiver`.
-          ///
-          /// The real implementation was removed; this version only exists so that the
-          /// crate keeps compiling. All methods return an error at runtime and perform
-          /// no socket / fd handling.
-          pub struct FdReceiver;
-
-          impl FdReceiver {
-              pub fn bind(_name: &str) -> Result<Self> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-
-              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-          }
-
-          #[cfg(test)]
-          mod tests {
-              use super::FdReceiver;
-              use tokio_util::sync::CancellationToken;
-
-              #[test]
-              fn bind_is_a_stub() {
-                  assert!(FdReceiver::bind("stub-test").is_err());
-              }
-
-              #[tokio::test]
-              async fn receive_is_a_stub() {
-                  let receiver = FdReceiver;
-                  let cancel = CancellationToken::new();
-                  assert!(receiver.receive(&cancel).await.is_err());
-              }
-          }
-          EOF
-      - name: Build
-        run: cargo build --release --target x86_64-apple-darwin
-        working-directory: ${{ env.WORKING_DIR }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: client-macos-x86_64
-          path: ${{ env.WORKING_DIR }}/target/x86_64-apple-darwin/release/client
-          if-no-files-found: error
-
   # ============= ANDROID (arm64-v8a) =============
   build-android-arm64:
     name: Android arm64-v8a
@@ -542,200 +429,107 @@ jobs:
           path: android-libs/x86_64/libclient.so
           if-no-files-found: error
 
-  # ============= iOS SIMULATOR (x86_64) =============
-  # Собираем ios-core НА ЕГО МЕСТЕ, без копирования в rust-client.
-  # Patch-пути в ios-core/Cargo.toml (../rust-client/vendor/...) из ios-core/ резолвятся
-  # в rovs/rust-client/vendor/... — это правильно.
-  build-ios-simulator:
-    name: iOS Simulator (x86_64) - staticlib
-    runs-on: macos-latest
-    needs: [check, check-ios-core]
+  # Both packaging jobs wait for the native builds, then run in parallel.
+  build-android-apk:
+    name: Android APK (all ABIs + universal)
+    runs-on: ubuntu-latest
+    needs: [build-linux, build-linux-arm64, build-linux-armv7, build-linux-i686, build-windows, build-android-arm64, build-android-armv7, build-android-x86_64, build-server-amd64, build-server-arm64]
+    permissions:
+      contents: read
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          profile: minimal
-          targets: x86_64-apple-ios
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK
+        run: bash scripts/ci-android-sdk.sh
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-ios-sim-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-ios-sim-
-      - name: Replace tun.rs with Apple stub
-        run: |
-          cat > rust-client/tun.rs <<'EOF'
-          use anyhow::{Result, bail};
-          use std::fs::File;
-          use tokio_util::sync::CancellationToken;
-
-          /// Stub implementation of `FdReceiver`.
-          ///
-          /// The real implementation was removed; this version only exists so that the
-          /// crate keeps compiling. All methods return an error at runtime and perform
-          /// no socket / fd handling.
-          pub struct FdReceiver;
-
-          impl FdReceiver {
-              pub fn bind(_name: &str) -> Result<Self> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-
-              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-          }
-
-          #[cfg(test)]
-          mod tests {
-              use super::FdReceiver;
-              use tokio_util::sync::CancellationToken;
-
-              #[test]
-              fn bind_is_a_stub() {
-                  assert!(FdReceiver::bind("stub-test").is_err());
-              }
-
-              #[tokio::test]
-              async fn receive_is_a_stub() {
-                  let receiver = FdReceiver;
-                  let cancel = CancellationToken::new();
-                  assert!(receiver.receive(&cancel).await.is_err());
-              }
-          }
-          EOF
-      - name: Build for iOS Simulator
-        run: cargo build --release --target x86_64-apple-ios
-        working-directory: ${{ env.IOS_WORKING_DIR }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: librovs_ios_simulator_x86_64
-          path: ${{ env.IOS_WORKING_DIR }}/target/x86_64-apple-ios/release/librovs_ios_core.a
-          if-no-files-found: error
-
-  # ============= iOS DEVICE (aarch64) =============
-  build-ios-device:
-    name: iOS Device (aarch64) - staticlib
-    runs-on: macos-latest
-    needs: [check, check-ios-core]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          profile: minimal
-          targets: aarch64-apple-ios
-
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-ios-dev-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-ios-dev-
-      - name: Replace tun.rs with Apple stub
-        run: |
-          cat > rust-client/tun.rs <<'EOF'
-          use anyhow::{Result, bail};
-          use std::fs::File;
-          use tokio_util::sync::CancellationToken;
-
-          /// Stub implementation of `FdReceiver`.
-          ///
-          /// The real implementation was removed; this version only exists so that the
-          /// crate keeps compiling. All methods return an error at runtime and perform
-          /// no socket / fd handling.
-          pub struct FdReceiver;
-
-          impl FdReceiver {
-              pub fn bind(_name: &str) -> Result<Self> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-
-              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
-                  bail!("FdReceiver is a stub and has no logic")
-              }
-          }
-
-          #[cfg(test)]
-          mod tests {
-              use super::FdReceiver;
-              use tokio_util::sync::CancellationToken;
-
-              #[test]
-              fn bind_is_a_stub() {
-                  assert!(FdReceiver::bind("stub-test").is_err());
-              }
-
-              #[tokio::test]
-              async fn receive_is_a_stub() {
-                  let receiver = FdReceiver;
-                  let cancel = CancellationToken::new();
-                  assert!(receiver.receive(&cancel).await.is_err());
-              }
-          }
-          EOF
-      - name: Build for iOS Device
-        run: cargo build --release --target aarch64-apple-ios
-        working-directory: ${{ env.IOS_WORKING_DIR }}
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: librovs_ios_device_aarch64
-          path: ${{ env.IOS_WORKING_DIR }}/target/aarch64-apple-ios/release/librovs_ios_core.a
-          if-no-files-found: error
-
-  # ============= iOS UNIVERSAL (Fat Binary) =============
-  build-ios-universal:
-    name: iOS Universal (Fat Binary)
-    runs-on: macos-latest
-    needs: [build-ios-simulator, build-ios-device]
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Download simulator artifact
+      - name: Download arm64-v8a core
         uses: actions/download-artifact@v4
         with:
-          name: librovs_ios_simulator_x86_64
-          path: ios-artifacts/simulator
-
-      - name: Download device artifact
+          name: android-arm64-v8a
+          path: app/src/main/jniLibs/arm64-v8a
+      - name: Download armeabi-v7a core
         uses: actions/download-artifact@v4
         with:
-          name: librovs_ios_device_aarch64
-          path: ios-artifacts/device
+          name: android-armeabi-v7a
+          path: app/src/main/jniLibs/armeabi-v7a
+      - name: Download x86_64 core
+        uses: actions/download-artifact@v4
+        with:
+          name: android-x86_64
+          path: app/src/main/jniLibs/x86_64
 
-      - name: Create universal binary
+      - name: Validate downloaded native cores
+        shell: bash
         run: |
-          mkdir -p ios-artifacts/universal
-          lipo -create \
-            ios-artifacts/simulator/librovs_ios_core.a \
-            ios-artifacts/device/librovs_ios_core.a \
-            -output ios-artifacts/universal/librovs_ios_core.a
-          lipo ios-artifacts/universal/librovs_ios_core.a -verify_arch x86_64 arm64
-          file ios-artifacts/universal/librovs_ios_core.a
-      - name: Upload universal artifact
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "app/src/main/jniLibs/$abi/libclient.so"
+            chmod 755 "app/src/main/jniLibs/$abi/libclient.so"
+            readelf -h "app/src/main/jniLibs/$abi/libclient.so"
+          done
+
+      - name: Prepare release signing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing Android release signing secret: $key"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rovs-release.jks"
+          test -s "$RUNNER_TEMP/rovs-release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/rovs-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble signed release APKs
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash gradlew :app:assembleRelease -Provs.abis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+
+      - name: Assemble debug APKs for PR validation
+        if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+        run: bash gradlew :app:assembleDebug -Provs.abis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+
+      - name: Verify and collect four APKs
+        shell: bash
+        env:
+          RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          variant=debug
+          if [ "$RELEASE_BUILD" = true ]; then variant=release; fi
+          python3 scripts/collect-android-apks.py "$variant"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          for apk in android-apks/*.apk; do
+            "$apksigner" verify --verbose "$apk"
+          done
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rovs-release.jks"
+
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: librovs_ios_universal
-          path: ios-artifacts/universal/librovs_ios_core.a
+          name: android-apks
+          path: android-apks/*.apk
           if-no-files-found: error
 
   # ============= SERVER (swg-panel, static musl) =============
@@ -862,7 +656,7 @@ jobs:
 
   # ============= UPLOAD ASSETS TO RELEASE =============
   upload-assets:
-    name: Upload Assets to Release
+    name: Stage non-Apple release assets
     runs-on: ubuntu-latest
     needs:
       - build-linux
@@ -870,14 +664,13 @@ jobs:
       - build-linux-armv7
       - build-linux-i686
       - build-windows
-      - build-macos
       - build-android-arm64
       - build-android-armv7
       - build-android-x86_64
-      - build-ios-universal
+      - build-android-apk
       - build-server-amd64
       - build-server-arm64
-    # A stable release must contain every required client and server asset.
+    # Stage a draft for the Apple workflow to complete.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout code
@@ -885,10 +678,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate release tag
-        id: get_tag
-        run: |
-          echo "RELEASE_TAG=$(date -u +'%Y.%m.%d.%H.%M')" >> "$GITHUB_OUTPUT"
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -910,51 +699,23 @@ jobs:
           copy artifacts/client-linux-armv7/client client-linux-armv7
           copy artifacts/client-linux-i686/client client-linux-i686
           copy artifacts/client-windows-x86_64/client.exe client-windows-x86_64.exe
-          copy artifacts/client-macos-x86_64/client client-macos-x86_64
-          copy artifacts/librovs_ios_universal/librovs_ios_core.a librovs_ios_core.a
           copy artifacts/android-arm64-v8a/libclient.so libclient-android-arm64-v8a.so
           copy artifacts/android-armeabi-v7a/libclient.so libclient-android-armeabi-v7a.so
           copy artifacts/android-x86_64/libclient.so libclient-android-x86_64.so
           copy artifacts/server-linux-amd64/rovs server-linux-amd64
           copy artifacts/server-linux-arm64/rovs server-linux-arm64
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 12
+          copy artifacts/android-apks/RoVS-arm64-v8a.apk RoVS-arm64-v8a.apk
+          copy artifacts/android-apks/RoVS-armeabi-v7a.apk RoVS-armeabi-v7a.apk
+          copy artifacts/android-apks/RoVS-x86_64.apk RoVS-x86_64.apk
+          copy artifacts/android-apks/RoVS-universal.apk RoVS-universal.apk
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 14
           chmod +x release-assets/client-linux-x86_64
           chmod +x release-assets/client-linux-arm64
           chmod +x release-assets/client-linux-armv7
           chmod +x release-assets/client-linux-i686
-          chmod +x release-assets/client-macos-x86_64
           chmod +x release-assets/server-linux-amd64
           chmod +x release-assets/server-linux-arm64
-      - name: Upload and verify complete draft release
+      - name: Stage release for this exact commit
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.get_tag.outputs.RELEASE_TAG }}
-        run: |
-          set -euo pipefail
-          gh release create "$RELEASE_TAG" release-assets/* --draft --target "$GITHUB_SHA" --title "Release $RELEASE_TAG" --generate-notes
-          expected=$(find release-assets -maxdepth 1 -type f -printf '%f\n' | sort)
-          actual=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.size > 0) | .name' | sort)
-          if [ "$expected" != "$actual" ]; then
-            echo "::error::Uploaded release assets do not match the complete local set"
-            exit 1
-          fi
-          gh release edit "$RELEASE_TAG" --draft=false --latest
-
-      - name: Update LATEST file
-        env:
-          RELEASE_TAG: ${{ steps.get_tag.outputs.RELEASE_TAG }}
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          git checkout -B main origin/main
-          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
-            echo "::notice::main advanced during build; leaving LATEST to the next release"
-            exit 0
-          fi
-          echo "$RELEASE_TAG" > LATEST
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add LATEST
-          git diff --cached --quiet && exit 0
-          git commit -m "Update LATEST to $RELEASE_TAG [skip ci]"
-          git push origin HEAD:main
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/stage-release.sh
