@@ -6,6 +6,7 @@ on:
       - 'gradle/**'
       - '*.gradle.kts'
       - '.github/workflows/android-ui.yml'
+      - 'scripts/ci-android-sdk.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,13 +19,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK platform
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdkmanager --version
-          sdkmanager 'platforms;android-37' 'platform-tools'
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+      - name: Install Android SDK
+        run: bash scripts/ci-android-sdk.sh
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile Android application and tests
         run: bash gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin --no-daemon

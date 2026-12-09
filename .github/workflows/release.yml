@@ -542,6 +542,109 @@ jobs:
           path: android-libs/x86_64/libclient.so
           if-no-files-found: error
 
+  # Both packaging jobs wait for the native builds, then run in parallel.
+  build-android-apk:
+    name: Android APK (all ABIs + universal)
+    runs-on: ubuntu-latest
+    needs: [build-linux, build-linux-arm64, build-linux-armv7, build-linux-i686, build-windows, build-macos, build-android-arm64, build-android-armv7, build-android-x86_64, build-ios-simulator, build-ios-device, build-server-amd64, build-server-arm64]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK
+        run: bash scripts/ci-android-sdk.sh
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Download arm64-v8a core
+        uses: actions/download-artifact@v4
+        with:
+          name: android-arm64-v8a
+          path: app/src/main/jniLibs/arm64-v8a
+      - name: Download armeabi-v7a core
+        uses: actions/download-artifact@v4
+        with:
+          name: android-armeabi-v7a
+          path: app/src/main/jniLibs/armeabi-v7a
+      - name: Download x86_64 core
+        uses: actions/download-artifact@v4
+        with:
+          name: android-x86_64
+          path: app/src/main/jniLibs/x86_64
+
+      - name: Validate downloaded native cores
+        shell: bash
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "app/src/main/jniLibs/$abi/libclient.so"
+            chmod 755 "app/src/main/jniLibs/$abi/libclient.so"
+            readelf -h "app/src/main/jniLibs/$abi/libclient.so"
+          done
+
+      - name: Prepare release signing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing Android release signing secret: $key"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rovs-release.jks"
+          test -s "$RUNNER_TEMP/rovs-release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/rovs-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble signed release APKs
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash gradlew :app:assembleRelease -Provs.abis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+
+      - name: Assemble debug APKs for PR validation
+        if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+        run: bash gradlew :app:assembleDebug -Provs.abis=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+
+      - name: Verify and collect four APKs
+        shell: bash
+        env:
+          RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          set -euo pipefail
+          variant=debug
+          if [ "$RELEASE_BUILD" = true ]; then variant=release; fi
+          python3 scripts/collect-android-apks.py "$variant"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          for apk in android-apks/*.apk; do
+            "$apksigner" verify --verbose "$apk"
+          done
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/rovs-release.jks"
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: android-apks/*.apk
+          if-no-files-found: error
+
   # ============= iOS SIMULATOR (x86_64) =============
   # Собираем ios-core НА ЕГО МЕСТЕ, без копирования в rust-client.
   # Patch-пути в ios-core/Cargo.toml (../rust-client/vendor/...) из ios-core/ резолвятся
@@ -705,7 +808,7 @@ jobs:
   build-ios-universal:
     name: iOS Universal (Fat Binary)
     runs-on: macos-latest
-    needs: [build-ios-simulator, build-ios-device]
+    needs: [build-linux, build-linux-arm64, build-linux-armv7, build-linux-i686, build-windows, build-macos, build-android-arm64, build-android-armv7, build-android-x86_64, build-ios-simulator, build-ios-device, build-server-amd64, build-server-arm64]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -875,6 +978,7 @@ jobs:
       - build-android-armv7
       - build-android-x86_64
       - build-ios-universal
+      - build-android-apk
       - build-server-amd64
       - build-server-arm64
     # A stable release must contain every required client and server asset.
@@ -917,7 +1021,11 @@ jobs:
           copy artifacts/android-x86_64/libclient.so libclient-android-x86_64.so
           copy artifacts/server-linux-amd64/rovs server-linux-amd64
           copy artifacts/server-linux-arm64/rovs server-linux-arm64
-          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 12
+          copy artifacts/android-apks/RoVS-arm64-v8a.apk RoVS-arm64-v8a.apk
+          copy artifacts/android-apks/RoVS-armeabi-v7a.apk RoVS-armeabi-v7a.apk
+          copy artifacts/android-apks/RoVS-x86_64.apk RoVS-x86_64.apk
+          copy artifacts/android-apks/RoVS-universal.apk RoVS-universal.apk
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 16
           chmod +x release-assets/client-linux-x86_64
           chmod +x release-assets/client-linux-arm64
           chmod +x release-assets/client-linux-armv7
