@@ -1,0 +1,354 @@
+name: Build Apple
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  WORKING_DIR: rust-client
+  IOS_WORKING_DIR: ios-core
+
+jobs:
+  # ============= CHECK ios-core =============
+  check-ios-core:
+    name: Check ios-core (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-check-ios-core-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-check-ios-core-
+      - name: Cargo check (ios-core staticlib)
+        run: cargo check --release
+        working-directory: ${{ env.IOS_WORKING_DIR }}
+
+      - name: Test iOS core lifecycle
+        run: cargo test --release session_lifecycle_tests
+        working-directory: ${{ env.IOS_WORKING_DIR }}
+
+  # ============= MACOS =============
+  build-macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+          targets: x86_64-apple-darwin
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-macos-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-macos-
+      - name: Replace tun.rs with Apple stub
+        run: |
+          cat > rust-client/tun.rs <<'EOF'
+          use anyhow::{Result, bail};
+          use std::fs::File;
+          use tokio_util::sync::CancellationToken;
+
+          /// Stub implementation of `FdReceiver`.
+          ///
+          /// The real implementation was removed; this version only exists so that the
+          /// crate keeps compiling. All methods return an error at runtime and perform
+          /// no socket / fd handling.
+          pub struct FdReceiver;
+
+          impl FdReceiver {
+              pub fn bind(_name: &str) -> Result<Self> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+
+              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+          }
+
+          #[cfg(test)]
+          mod tests {
+              use super::FdReceiver;
+              use tokio_util::sync::CancellationToken;
+
+              #[test]
+              fn bind_is_a_stub() {
+                  assert!(FdReceiver::bind("stub-test").is_err());
+              }
+
+              #[tokio::test]
+              async fn receive_is_a_stub() {
+                  let receiver = FdReceiver;
+                  let cancel = CancellationToken::new();
+                  assert!(receiver.receive(&cancel).await.is_err());
+              }
+          }
+          EOF
+      - name: Build
+        run: cargo build --release --target x86_64-apple-darwin
+        working-directory: ${{ env.WORKING_DIR }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-macos-x86_64
+          path: ${{ env.WORKING_DIR }}/target/x86_64-apple-darwin/release/client
+          if-no-files-found: error
+
+  # ============= iOS SIMULATOR (x86_64) =============
+  # Собираем ios-core НА ЕГО МЕСТЕ, без копирования в rust-client.
+  # Patch-пути в ios-core/Cargo.toml (../rust-client/vendor/...) из ios-core/ резолвятся
+  # в rovs/rust-client/vendor/... — это правильно.
+  build-ios-simulator:
+    name: iOS Simulator (x86_64) - staticlib
+    runs-on: macos-latest
+    needs: [check-ios-core]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+          targets: x86_64-apple-ios
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-ios-sim-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-ios-sim-
+      - name: Replace tun.rs with Apple stub
+        run: |
+          cat > rust-client/tun.rs <<'EOF'
+          use anyhow::{Result, bail};
+          use std::fs::File;
+          use tokio_util::sync::CancellationToken;
+
+          /// Stub implementation of `FdReceiver`.
+          ///
+          /// The real implementation was removed; this version only exists so that the
+          /// crate keeps compiling. All methods return an error at runtime and perform
+          /// no socket / fd handling.
+          pub struct FdReceiver;
+
+          impl FdReceiver {
+              pub fn bind(_name: &str) -> Result<Self> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+
+              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+          }
+
+          #[cfg(test)]
+          mod tests {
+              use super::FdReceiver;
+              use tokio_util::sync::CancellationToken;
+
+              #[test]
+              fn bind_is_a_stub() {
+                  assert!(FdReceiver::bind("stub-test").is_err());
+              }
+
+              #[tokio::test]
+              async fn receive_is_a_stub() {
+                  let receiver = FdReceiver;
+                  let cancel = CancellationToken::new();
+                  assert!(receiver.receive(&cancel).await.is_err());
+              }
+          }
+          EOF
+      - name: Build for iOS Simulator
+        run: cargo build --release --target x86_64-apple-ios
+        working-directory: ${{ env.IOS_WORKING_DIR }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: librovs_ios_simulator_x86_64
+          path: ${{ env.IOS_WORKING_DIR }}/target/x86_64-apple-ios/release/librovs_ios_core.a
+          if-no-files-found: error
+
+  # ============= iOS DEVICE (aarch64) =============
+  build-ios-device:
+    name: iOS Device (aarch64) - staticlib
+    runs-on: macos-latest
+    needs: [check-ios-core]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          profile: minimal
+          targets: aarch64-apple-ios
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-ios-dev-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-ios-dev-
+      - name: Replace tun.rs with Apple stub
+        run: |
+          cat > rust-client/tun.rs <<'EOF'
+          use anyhow::{Result, bail};
+          use std::fs::File;
+          use tokio_util::sync::CancellationToken;
+
+          /// Stub implementation of `FdReceiver`.
+          ///
+          /// The real implementation was removed; this version only exists so that the
+          /// crate keeps compiling. All methods return an error at runtime and perform
+          /// no socket / fd handling.
+          pub struct FdReceiver;
+
+          impl FdReceiver {
+              pub fn bind(_name: &str) -> Result<Self> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+
+              pub async fn receive(&self, _cancel: &CancellationToken) -> Result<File> {
+                  bail!("FdReceiver is a stub and has no logic")
+              }
+          }
+
+          #[cfg(test)]
+          mod tests {
+              use super::FdReceiver;
+              use tokio_util::sync::CancellationToken;
+
+              #[test]
+              fn bind_is_a_stub() {
+                  assert!(FdReceiver::bind("stub-test").is_err());
+              }
+
+              #[tokio::test]
+              async fn receive_is_a_stub() {
+                  let receiver = FdReceiver;
+                  let cancel = CancellationToken::new();
+                  assert!(receiver.receive(&cancel).await.is_err());
+              }
+          }
+          EOF
+      - name: Build for iOS Device
+        run: cargo build --release --target aarch64-apple-ios
+        working-directory: ${{ env.IOS_WORKING_DIR }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: librovs_ios_device_aarch64
+          path: ${{ env.IOS_WORKING_DIR }}/target/aarch64-apple-ios/release/librovs_ios_core.a
+          if-no-files-found: error
+
+  # ============= iOS UNIVERSAL (Fat Binary) =============
+  build-ios-universal:
+    name: iOS Universal (Fat Binary)
+    runs-on: macos-latest
+    needs: [build-ios-simulator, build-ios-device]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download simulator artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: librovs_ios_simulator_x86_64
+          path: ios-artifacts/simulator
+
+      - name: Download device artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: librovs_ios_device_aarch64
+          path: ios-artifacts/device
+
+      - name: Create universal binary
+        run: |
+          mkdir -p ios-artifacts/universal
+          lipo -create \
+            ios-artifacts/simulator/librovs_ios_core.a \
+            ios-artifacts/device/librovs_ios_core.a \
+            -output ios-artifacts/universal/librovs_ios_core.a
+          lipo ios-artifacts/universal/librovs_ios_core.a -verify_arch x86_64 arm64
+          file ios-artifacts/universal/librovs_ios_core.a
+      - name: Upload universal artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: librovs_ios_universal
+          path: ios-artifacts/universal/librovs_ios_core.a
+          if-no-files-found: error
+
+  attach-apple:
+    name: Attach Apple assets and publish complete release
+    runs-on: ubuntu-latest
+    needs: [build-macos, build-ios-universal]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-macos-x86_64
+          path: apple-artifacts/macos
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: librovs_ios_universal
+          path: apple-artifacts/ios
+
+      - name: Attach to matching release and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-apple-release.sh

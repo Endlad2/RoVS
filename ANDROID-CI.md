@@ -1,6 +1,6 @@
 # Android release APKs
 
-The release workflow builds three Android Rust core artifacts and the other native targets first. Android APK packaging and the iOS FAT library job then run in parallel. The APK job downloads the three existing native artifacts into the app's jniLibs directories; it never rebuilds Rust.
+The main build.yml workflow builds three Android Rust core artifacts and other non-Apple native targets first. Android APK packaging runs independently of build-apple.yml. The main workflow stages 14 non-Apple assets as a draft. The Apple workflow adds the macOS binary and iOS FAT library to the draft for the exact same commit, verifies all 16 assets, publishes the completed release and updates LATEST. Both workflows run on main pushes and PRs; PRs do not publish. If dispatching manually, run both workflows on the same main commit. The APK job downloads the three existing native artifacts into the app's jniLibs directories; it never rebuilds Rust.
 
 A successful main release publishes RoVS-arm64-v8a.apk, RoVS-armeabi-v7a.apk, RoVS-x86_64.apk and RoVS-universal.apk together with all existing core and server assets. The APK job verifies the native ELF architecture, checks the exact core bytes in each APK, verifies APK signatures, and rejects incomplete packages.
 
