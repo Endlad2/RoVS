@@ -87,6 +87,55 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::sync::{Arc, LazyLock, Mutex};
 
+// A prepared session reserves ownership before the native run is dispatched.
+// Stop can cancel it even if Swift has not yet entered the blocking C ABI.
+use tokio_util::sync::CancellationToken;
+
+struct SessionSlot {
+    cancel: CancellationToken,
+    token: Option<String>,
+    running: bool,
+}
+static ACTIVE_SESSION: Mutex<Option<SessionSlot>> = Mutex::new(None);
+
+struct SessionGuard {
+    cancel: CancellationToken,
+    token: Option<String>,
+}
+
+impl SessionGuard {
+    fn begin() -> Option<Self> {
+        let mut slot = ACTIVE_SESSION.lock().ok()?;
+        let state = slot.get_or_insert_with(|| SessionSlot {
+            cancel: CancellationToken::new(), token: None, running: false,
+        });
+        if state.running { return None; }
+        state.running = true;
+        Some(Self { cancel: state.cancel.clone(), token: state.token.take() })
+    }
+}
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        if let Ok(mut slot) = ACTIVE_SESSION.lock() { *slot = None; }
+    }
+}
+
+/// Reserve a session and optionally provide the account token for Auto VK.
+/// The token is copied into Rust memory and consumed by the next run only.
+#[unsafe(no_mangle)]
+pub extern "C" fn rovs_prepare_session(token: *const c_char) -> c_int {
+    let Ok(mut slot) = ACTIVE_SESSION.lock() else { return -1; };
+    if slot.is_some() { return -2; }
+    let token = unsafe { cstr_to_string(token) };
+    *slot = Some(SessionSlot {
+        cancel: CancellationToken::new(),
+        token: (!token.trim().is_empty()).then_some(token),
+        running: false,
+    });
+    0
+}
+
 // ===== Логирование через C-ABI =====
 
 static LOG_BUFFER: LazyLock<Mutex<VecDeque<String>>> =
@@ -291,21 +340,7 @@ fn runtime_worker_threads(requested_workers: usize) -> usize {
         .clamp(1, IOS_DEFAULT_RUNTIME_THREADS)
 }
 
-/// 2.5.1: Auto-JS требует stdin-канал для `VK_JS_BOOTSTRAP` и `CredentialBroker`,
-/// которых в static lib нет. Явно отклоняем, чтобы не запускать сломанный путь.
-fn reject_auto_js(vk_hash_mode: &str, vk_auth_mode: &str) -> Result<(), anyhow::Error> {
-    let js_hash_mode = vk_hash_mode == "auto_js";
-    let js_auth_mode = vk_auth_mode == "auto_js";
-    if js_hash_mode || js_auth_mode {
-        anyhow::bail!(
-            "[iOS] Режим Auto JS (vk_hash_mode=auto_js или vk_auth_mode=auto_js) \
-             не поддерживается в статической библиотеке — используйте manual/vkcalls/legacy"
-        );
-    }
-    Ok(())
-}
-
-async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
+async fn run_client(config: RovsConfig, cancel: CancellationToken, token: Option<String>) -> Result<(), anyhow::Error> {
     use auth::VkAuth;
     use captcha::CaptchaSolver;
     use dispatcher::Dispatcher;
@@ -325,20 +360,23 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
     };
     use wrap::derive_wrap_key;
 
-    reject_auto_js(&config.vk_hash_mode, &config.vk_auth_mode)?;
-
+    if cancel.is_cancelled() { return Ok(()); }
     let provider = auth::VkProvider::parse(&config.provider)?;
+    let auto_vk = provider == auth::VkProvider::Calls && config.vk_hash_mode == "auto_js";
     if config.peer.is_empty() {
         anyhow::bail!("[iOS] Нужен peer");
     }
-    if provider == auth::VkProvider::Calls && config.vk.is_empty() {
+    if provider == auth::VkProvider::Calls && !auto_vk && config.vk.is_empty() {
         anyhow::bail!("[iOS] Нужны хеши VK");
     }
     if config.password.is_empty() {
         anyhow::bail!("[iOS] Нужен пароль");
     }
 
-    let peer = crate::dns::resolve_socket(&config.peer).await?;
+    let peer = tokio::select! {
+        result = crate::dns::resolve_socket(&config.peer) => result?,
+        _ = cancel.cancelled() => return Ok(()),
+    };
     let mode = ObfsMode::parse(&config.obfs)?;
     let turn_transport = TurnTransportMode::parse(&config.turn_transport)?;
     let srtp_mode = SrtpMode::parse(&config.srtp_mode)?;
@@ -346,14 +384,29 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
     let client_wrap_key = wrap_key;
     let session_profile = profiles::random_profile(&config.fingerprint);
 
+    let mut js_calls = None;
+    let mut js_credential_broker = None;
     let hash_source = if provider == auth::VkProvider::Workspace {
         "workspace".to_owned()
+    } else if auto_vk {
+        let token = token.ok_or_else(|| anyhow::anyhow!("Auto VK requires a prepared account token"))?;
+        let started = vk_js_calls::start(vk_js_calls::Bootstrap { token },
+            config.vk_auth_mode == "auto_js", &session_profile).await?;
+        let hashes = started.hashes.join(",");
+        js_calls = Some(started.active);
+        js_credential_broker = Some(started.credential_broker);
+        hashes
     } else {
         config.vk.clone()
     };
+    if cancel.is_cancelled() {
+        if let Some(active) = js_calls.take() { active.leave_creator().await; }
+        return Ok(());
+    }
     let hashes: Vec<_> = parse_hashes(&hash_source).into_iter().take(6).collect();
 
     if hashes.is_empty() {
+        if let Some(active) = js_calls.take() { active.leave_creator().await; }
         anyhow::bail!("[КЛИЕНТ] Нет хешей VK");
     }
 
@@ -363,7 +416,6 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
         normalize_worker_count(config.workers as usize)
     };
     let groups = workers.div_ceil(WORKERS_PER_GROUP);
-    let cancel = CancellationToken::new();
     let captcha = CaptchaSolver::new(&config.captcha_mode, cancel.clone());
     // В iOS нет env-переменных; события отключены по умолчанию.
     let events = Events::new(false);
@@ -382,7 +434,7 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
         session_profile,
         &client_ids,
         captcha.clone(),
-        None,
+        js_credential_broker,
     ));
 
     let stats = std::sync::Arc::new(Stats::default());
@@ -407,7 +459,7 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
         ip_rules: std::sync::Arc::new(ip_rules),
     };
 
-    let (dispatcher, local_port) = Dispatcher::start_with_domain_routing(
+    let dispatcher_result = Dispatcher::start_with_domain_routing(
         &config.listen,
         tun_uds,
         pool.clone(),
@@ -416,7 +468,14 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
         domain_routing,
         workers,
     )
-    .await?;
+    .await;
+    let (dispatcher, local_port) = match dispatcher_result {
+        Ok(value) => value,
+        Err(error) => {
+            if let Some(active) = js_calls.take() { active.leave_creator().await; }
+            return Err(error);
+        }
+    };
 
     let local_port: std::sync::Arc<str> = std::sync::Arc::from(local_port);
 
@@ -511,6 +570,7 @@ async fn run_client(config: RovsConfig) -> Result<(), anyhow::Error> {
     dispatcher.shutdown().await;
     config_task.abort();
     let _ = config_task.await;
+    if let Some(active) = js_calls.take() { active.leave_creator().await; }
 
     Ok(())
 }
@@ -633,11 +693,15 @@ pub extern "C" fn rovs_run_extended(
     let vk_auth_mode_value = unsafe { cstr_to_string(vk_auth_mode) };
     // ABI-compatible provider selection: no VK join link, or an explicit
     // `workspace` auth mode, means the VK Teams guest flow.
-    let provider = if vk.trim().is_empty() || vk_auth_mode_value.eq_ignore_ascii_case("workspace") {
+    let hash_mode = unsafe { cstr_to_string(vk_hash_mode) };
+    let provider = if vk_auth_mode_value.eq_ignore_ascii_case("workspace")
+        || (vk.trim().is_empty() && hash_mode != "auto_js") {
         "vk_workspace"
     } else {
         "vk_calls"
     };
+    let Some(mut session) = SessionGuard::begin() else { return -2; };
+    if session.cancel.is_cancelled() { return 0; }
     let config = RovsConfig {
         peer: unsafe { cstr_to_string(peer) },
         vk,
@@ -645,7 +709,7 @@ pub extern "C" fn rovs_run_extended(
         password: unsafe { cstr_to_string(password) },
         listen: unsafe { cstr_to_string(listen) },
         workers,
-        vk_hash_mode: unsafe { cstr_to_string(vk_hash_mode) },
+        vk_hash_mode: hash_mode,
         vk_auth_mode: vk_auth_mode_value,
         captcha_mode: unsafe { cstr_to_string(captcha_mode) },
         fingerprint: unsafe { cstr_to_string(fingerprint) },
@@ -686,8 +750,10 @@ pub extern "C" fn rovs_run_extended(
         }
     };
 
-    rt.block_on(async {
-        match run_client(config).await {
+    let token = session.token.take();
+    let cancel = session.cancel.clone();
+    let code = rt.block_on(async {
+        match run_client(config, cancel, token).await {
             Ok(()) => {
                 push_log("[iOS] Client finished successfully".to_string());
                 0
@@ -697,7 +763,9 @@ pub extern "C" fn rovs_run_extended(
                 -3
             }
         }
-    })
+    });
+    rt.shutdown_timeout(std::time::Duration::from_secs(3));
+    code
 }
 
 
@@ -740,13 +808,37 @@ pub extern "C" fn rovs_run(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rovs_stop() -> c_int {
-    push_log("[iOS] Stop called".to_string());
+    if let Ok(slot) = ACTIVE_SESSION.lock() {
+        if let Some(session) = slot.as_ref() { session.cancel.cancel(); }
+    }
     0
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rovs_status() -> c_int {
-    1
+    ACTIVE_SESSION.lock().map(|slot| i32::from(slot.is_some())).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod session_lifecycle_tests {
+    use super::*;
+    #[test]
+    fn cancellation_before_run_and_restart() {
+        assert_eq!(rovs_status(), 0);
+        assert_eq!(rovs_prepare_session(std::ptr::null()), 0);
+        assert_eq!(rovs_prepare_session(std::ptr::null()), -2);
+        assert_eq!(rovs_stop(), 0);
+        let session = SessionGuard::begin().unwrap();
+        assert!(session.cancel.is_cancelled());
+        assert!(SessionGuard::begin().is_none());
+        assert_eq!(rovs_status(), 1);
+        drop(session);
+        assert_eq!(rovs_status(), 0);
+        let next = SessionGuard::begin().unwrap();
+        assert!(!next.cancel.is_cancelled());
+        drop(next);
+        assert_eq!(rovs_status(), 0);
+    }
 }
 
 // ===== Хелперы =====

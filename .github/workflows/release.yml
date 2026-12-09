@@ -94,6 +94,10 @@ jobs:
         run: cargo check --release
         working-directory: ${{ env.IOS_WORKING_DIR }}
 
+      - name: Test iOS core lifecycle
+        run: cargo test --release session_lifecycle_tests
+        working-directory: ${{ env.IOS_WORKING_DIR }}
+
   # ============= LINUX x86_64 =============
   build-linux:
     name: Linux x86_64
