@@ -12,12 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +62,6 @@ import rovs.censorship.ru.ui.v2.screens.routing.V2RoutingScreen
 import rovs.censorship.ru.ui.v2.screens.settings.V2AboutScreen
 import rovs.censorship.ru.ui.v2.screens.settings.V2SettingsScreen
 import rovs.censorship.ru.ui.v2.screens.settings.HappTunnelScreen
-import rovs.censorship.ru.ui.v2.screens.settings.HappSettingsScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -71,6 +69,7 @@ import kotlinx.coroutines.launch
 
 private const val OVERLAY_SETTINGS = "settings"
 private const val OVERLAY_ABOUT = "about"
+private const val OVERLAY_TUNNEL = "tunnel"
 
 @Composable
 fun RovsV2Root(
@@ -213,7 +212,7 @@ fun RovsV2Root(
 
         BackHandler(enabled = overlay != null) {
             overlay = when (overlay) {
-                OVERLAY_ABOUT -> OVERLAY_SETTINGS
+                OVERLAY_ABOUT, OVERLAY_TUNNEL -> OVERLAY_SETTINGS
                 else -> null
             }
         }
@@ -221,18 +220,18 @@ fun RovsV2Root(
             modifier = modifier
                 .fillMaxSize()
                 .background(colors.background)
-                .windowInsetsPadding(WindowInsets.systemBars),
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             AnimatedContent(
                 targetState = overlay,
                 transitionSpec = {
                     val initialDepth = when (initialState) {
-                        OVERLAY_ABOUT -> 2
+                        OVERLAY_ABOUT, OVERLAY_TUNNEL -> 2
                         OVERLAY_SETTINGS -> 1
                         else -> 0
                     }
                     val targetDepth = when (targetState) {
-                        OVERLAY_ABOUT -> 2
+                        OVERLAY_ABOUT, OVERLAY_TUNNEL -> 2
                         OVERLAY_SETTINGS -> 1
                         else -> 0
                     }
@@ -242,13 +241,20 @@ fun RovsV2Root(
                 modifier = Modifier.fillMaxSize(),
             ) { currentOverlay ->
                 when (currentOverlay) {
-                    OVERLAY_SETTINGS -> HappSettingsScreen(
+                    OVERLAY_SETTINGS -> V2SettingsScreen(
                         settingsStore = settingsStore,
                         version = version,
                         onBack = { overlay = null },
                         onAbout = { overlay = OVERLAY_ABOUT },
+                        onVkAuthRequested = onVkAuthRequested,
+                        onOpenTunnelSettings = { overlay = OVERLAY_TUNNEL },
                         onOpenResourceMonitor = { showResourceSheet = true },
                         onVersionClick = { showVersionSheet = true },
+                    )
+
+                    OVERLAY_TUNNEL -> HappTunnelScreen(
+                        settingsStore, version, { overlay = OVERLAY_SETTINGS }, onVkAuthRequested,
+                        onBack = { overlay = OVERLAY_SETTINGS },
                     )
 
                     OVERLAY_ABOUT -> V2AboutScreen(
@@ -258,8 +264,13 @@ fun RovsV2Root(
 
                     else -> Column(modifier = Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.weight(1f).imePadding()) {
-                            key(selectedTab) {
-                                val tab = selectedTab
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    V2Transitions.tabTransition(isForward = targetState.ordinal > initialState.ordinal)
+                                },
+                                label = "v2_tab_transition",
+                            ) { tab ->
                                 tabStateHolder.SaveableStateProvider(key = tab.name) {
                                     when (tab) {
                                         V2Tab.Connection -> V2ConnectionScreen(
@@ -270,11 +281,10 @@ fun RovsV2Root(
                                             onOpenResourceMonitor = { showResourceSheet = true },
                                             profilePickerRequest = profilePickerRequest,
                                             onInvalidConfiguration = {
-                                                selectedTabName = V2Tab.Tunnel.name
+                                                selectedTabName = V2Tab.Connection.name
+                                                profilePickerRequest += 1
                                             },
                                         )
-
-                                        V2Tab.Tunnel -> HappTunnelScreen(settingsStore, version, { overlay = OVERLAY_SETTINGS }, onVkAuthRequested)
 
                                         V2Tab.Logs -> V2LogsScreen(
                                             version = version,

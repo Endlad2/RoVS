@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 private val draftWrites = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @Composable
-fun HappTunnelScreen(settingsStore: SettingsStore, version: String, onSettings: () -> Unit, onVkAuthRequested: () -> Unit) {
+fun HappTunnelScreen(settingsStore: SettingsStore, version: String, onSettings: () -> Unit, onVkAuthRequested: () -> Unit, onBack: (() -> Unit)? = null) {
     val c = V2Theme.colors
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -124,7 +124,7 @@ fun HappTunnelScreen(settingsStore: SettingsStore, version: String, onSettings: 
     val green = c.success
     val orange = c.warning
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        V2TopBar(version = version, title = "Туннель", onSettings = onSettings)
+        V2TopBar(version = version, title = "Туннель", onBack = onBack, onSettings = if (onBack == null) onSettings else null)
         Column(Modifier.weight(1f).fillMaxWidth().testTag("tunnel-settings").verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             V2Card(onClick = { picker = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), borderColor = c.outline) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
