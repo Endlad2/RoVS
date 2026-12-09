@@ -17,6 +17,23 @@ class RovsLinkTest {
     private fun enc(plain: String): String = "rovs://" + encryptRovsPayload(plain)
 
     @Test
+    fun keepsFirstPayloadCharacterInPlainAndWrappedLinks() {
+        val raw = "connect?v=2&host=example.test&peer=46100&password=sample-password"
+        val links = listOf("rovs://$raw", "  ROVS://$raw  ", enc("rovs://$raw"))
+        for (link in links) {
+            assertEquals("sample-password", parseRovsLink(link)?.password)
+        }
+    }
+
+    @Test
+    fun rejectsExplicitProviderAndroidDoesNotSupport() {
+        val raw = "connect?v=2&host=example.test&peer=46100&password=sample-password"
+        assertNull(parseRovsLink("rovs://$raw&provider=unsupported"))
+        assertNull(parseRovsLink(enc("$raw&provider=unsupported")))
+        assertEquals("example.test", parseRovsLink("rovs://$raw&provider=vk_calls")?.host)
+    }
+
+    @Test
     fun parsesV2WithoutHashes() {
         val link = parseRovsLink(enc("connect?v=2&host=203.0.113.7&peer=46000&password=p%40ss"))
         requireNotNull(link)

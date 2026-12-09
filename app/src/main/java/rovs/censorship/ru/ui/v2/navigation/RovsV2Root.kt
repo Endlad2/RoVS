@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -108,7 +107,6 @@ fun RovsV2Root(
         var selectedTabName by rememberSaveable { mutableStateOf(V2Tab.Connection.name) }
         val tabStateHolder = rememberSaveableStateHolder()
         var overlay by rememberSaveable { mutableStateOf<String?>(null) }
-        var profilePickerRequest by rememberSaveable { mutableIntStateOf(0) }
         var pendingRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
         var showVersionSheet by rememberSaveable { mutableStateOf(false) }
         var showResourceSheet by rememberSaveable { mutableStateOf(false) }
@@ -279,11 +277,6 @@ fun RovsV2Root(
                                             onSettings = { overlay = OVERLAY_SETTINGS },
                                             onVersionClick = { showVersionSheet = true },
                                             onOpenResourceMonitor = { showResourceSheet = true },
-                                            profilePickerRequest = profilePickerRequest,
-                                            onInvalidConfiguration = {
-                                                selectedTabName = V2Tab.Connection.name
-                                                profilePickerRequest += 1
-                                            },
                                         )
 
                                         V2Tab.Logs -> V2LogsScreen(

@@ -97,13 +97,12 @@ fun V2ConnectionScreen(
     settingsStore: SettingsStore,
     version: String,
     onSettings: () -> Unit,
-    onInvalidConfiguration: () -> Unit,
     modifier: Modifier = Modifier,
-    profilePickerRequest: Int = 0,
     onVersionClick: (() -> Unit)? = null,
     onOpenResourceMonitor: () -> Unit = {},
 ) {
-    val context = LocalContext.current.applicationContext
+    val uiContext = LocalContext.current
+    val context = uiContext.applicationContext
     val scope = rememberCoroutineScope()
     val colors = V2Theme.colors
 
@@ -195,12 +194,6 @@ fun V2ConnectionScreen(
 
     }
     var showSubscriptionDialog by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(profilePickerRequest) {
-        if (profilePickerRequest > 0) {
-            showProfileDialog = true
-        }
-    }
 
     LaunchedEffect(occupiedProfiles, activeProfile, deployServers) {
         val activeIsDeployServer = deployServers.any { it.profile == activeProfile }
@@ -339,11 +332,18 @@ fun V2ConnectionScreen(
                             Toast.LENGTH_LONG,
                         )
                     }
-                    onInvalidConfiguration()
+                    if (!reset) {
+                        context.showRaisedToast(blocker.message, Toast.LENGTH_LONG)
+                    }
                 }
                 return
             }
-            onInvalidConfiguration()
+            val message = if (occupiedProfiles.isEmpty() && deployServers.isEmpty()) {
+                "Сначала добавьте профиль через +"
+            } else {
+                "Не удалось подключиться: ${blocker.message}"
+            }
+            context.showRaisedToast(message, Toast.LENGTH_LONG)
             return
         }
         val vpnIntent = VpnService.prepare(context)
@@ -527,11 +527,17 @@ fun V2ConnectionScreen(
         onFromClipboard = {
             showAddChoiceDialog = false
             scope.launch {
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                val text = clipboard?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty().trim()
+                val clip = uiContext.getSystemService(ClipboardManager::class.java)?.primaryClip
+                val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                val text = (item?.text?.toString() ?: item?.uri?.toString()).orEmpty().trim()
                 val parsed = parseRovsLink(text)
                 if (parsed == null) {
-                    context.showRaisedToast("В буфере нет ссылки rovs://", Toast.LENGTH_SHORT)
+                    val message = if (text.startsWith("rovs://", ignoreCase = true)) {
+                        "Некорректная ссылка RoVS или неподдерживаемый тип подключения"
+                    } else {
+                        "В буфере нет ссылки rovs://"
+                    }
+                    context.showRaisedToast(message, Toast.LENGTH_SHORT)
                     return@launch
                 }
                 val duplicateSlot = settingsStore.knownProfileEndpoints()[parsed.endpoint()]

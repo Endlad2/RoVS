@@ -18,12 +18,15 @@ data class RovsLink(
 fun normalizeRovsPower(value: Int?): Int? =
     value?.takeIf { it > 0 }?.coerceIn(10, 100)
 
+private const val ROVS_LINK_PREFIX = "rovs://"
 private const val ROVS_CIPHER_KEY_SEED = "rovs-chiper-key"
 
-private val cipherKey: SecretKeySpec by lazy {
+private val cipherKey: SecretKeySpec by lazy { linkCipherKey(ROVS_CIPHER_KEY_SEED) }
+private val legacyCipherKey: SecretKeySpec by lazy { linkCipherKey("csqtt-chiper-key") }
+
+private fun linkCipherKey(seed: String): SecretKeySpec {
     val digest = MessageDigest.getInstance("SHA-256")
-    val keyBytes = digest.digest(ROVS_CIPHER_KEY_SEED.toByteArray(Charsets.UTF_8))
-    SecretKeySpec(keyBytes, "AES")
+    return SecretKeySpec(digest.digest(seed.toByteArray(Charsets.UTF_8)), "AES")
 }
 
 fun decodeBase64Safe(input: String): ByteArray? {
@@ -41,21 +44,18 @@ fun decodeBase64Safe(input: String): ByteArray? {
     }.getOrNull()
 }
 
-fun decryptRovsPayload(rawPayload: String): String? {
-    val bytes = decodeBase64Safe(rawPayload) ?: return null
-    if (bytes.size >= 28) {
-        val decrypted = runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val spec = GCMParameterSpec(128, bytes, 0, 12)
-            cipher.init(Cipher.DECRYPT_MODE, cipherKey, spec)
-            val plaintext = cipher.doFinal(bytes, 12, bytes.size - 12)
-            String(plaintext, Charsets.UTF_8)
-        }.getOrNull()
-        if (decrypted != null) {
-            return decrypted
-        }
-    }
-    return null
+fun decryptRovsPayload(rawPayload: String): String? =
+    decodeBase64Safe(rawPayload)?.let { decryptLinkBytes(it, cipherKey) }
+
+private fun decryptLinkBytes(bytes: ByteArray, key: SecretKeySpec): String? {
+    if (bytes.size < 28) return null
+    return runCatching {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val spec = GCMParameterSpec(128, bytes, 0, 12)
+        cipher.init(Cipher.DECRYPT_MODE, key, spec)
+        val plaintext = cipher.doFinal(bytes, 12, bytes.size - 12)
+        String(plaintext, Charsets.UTF_8)
+    }.getOrNull()
 }
 
 fun encryptRovsPayload(plaintext: String): String {
@@ -90,21 +90,23 @@ fun encryptRovsPayload(plaintext: String): String {
 
 fun parseRovsLink(raw: String): RovsLink? {
     val trimmed = raw.trim()
-    if (!trimmed.startsWith("rovs://", ignoreCase = true)) return null
-    val payload = trimmed.substring(8).trim()
+    if (!trimmed.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) return null
+    val payload = trimmed.drop(ROVS_LINK_PREFIX.length).trim()
     if (payload.isEmpty()) return null
     // Open formats never need decryption: v2 connect query and legacy password@host:port.
     if (payload.startsWith("connect?", ignoreCase = true)) return parseOpenRovsLink(payload)
     if (payload.contains('@')) return parseLegacyRovsLink(payload)
-    val decoded = decryptRovsPayload(payload) ?: return null
+    val bytes = decodeBase64Safe(payload) ?: return null
+    val decoded = (decryptLinkBytes(bytes, cipherKey) ?: decryptLinkBytes(bytes, legacyCipherKey))
+        ?: return null
     return parseDecodedRovsLink(decoded)
 }
 
 private fun parseDecodedRovsLink(decodedRaw: String): RovsLink? {
     val decoded = decodedRaw.trim()
     if (decoded.isEmpty()) return null
-    val body = if (decoded.startsWith("rovs://", ignoreCase = true)) {
-        decoded.substring(8).trim()
+    val body = if (decoded.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) {
+        decoded.drop(ROVS_LINK_PREFIX.length).trim()
     } else {
         decoded
     }
@@ -171,6 +173,11 @@ private fun parseRovsV2(uri: java.net.URI): RovsLink? {
     val port = parameters["peer"]?.let(::decodeQueryComponent)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
     val password = parameters["password"]?.let(::decodeQueryComponent)?.trim().orEmpty()
     if (password.isNotEmpty() && password.any(Char::isWhitespace)) return null
+    // Android currently has no provider selector for imported links. Do not silently
+    // connect with the default transport when a link requests a different provider.
+    parameters["provider"]?.let {
+        if (decodeQueryComponent(it) != "vk_calls") return null
+    }
     val hashes = parameters["hashes"]?.let(::parseLinkHashes) ?: emptyList()
     if (parameters.containsKey("hashes") && hashes.isEmpty()) return null
     val vkAccessToken = parameters["token"]?.let(::parseLinkVkAccessToken).orEmpty()
@@ -205,7 +212,7 @@ private fun parseRawQuery(rawQuery: String): Map<String, String>? {
         }
     }
 
-    val pattern = Regex("(?:^|[&;]|(?<=[a-zA-Z0-9_]))(v|host|peer|password|client|hashes|token|workers|power)=([^&?]*?)(?=(?:v|host|peer|password|client|hashes|token|workers|power)=|$)", RegexOption.IGNORE_CASE)
+    val pattern = Regex("(?:^|[&;]|(?<=[a-zA-Z0-9_]))(v|host|peer|password|client|hashes|token|workers|power|provider)=([^&?]*?)(?=(?:v|host|peer|password|client|hashes|token|workers|power|provider)=|$)", RegexOption.IGNORE_CASE)
     val matches = pattern.findAll(sanitized).toList()
     if (matches.isNotEmpty()) {
         val extracted = linkedMapOf<String, String>()
