@@ -725,7 +725,7 @@ jobs:
             ios-artifacts/simulator/librovs_ios_core.a \
             ios-artifacts/device/librovs_ios_core.a \
             -output ios-artifacts/universal/librovs_ios_core.a
-          lipo -verify_arch x86_64 arm64 ios-artifacts/universal/librovs_ios_core.a
+          lipo ios-artifacts/universal/librovs_ios_core.a -verify_arch x86_64 arm64
           file ios-artifacts/universal/librovs_ios_core.a
       - name: Upload universal artifact
         uses: actions/upload-artifact@v4
