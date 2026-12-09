@@ -12,7 +12,13 @@ test -x "$manager"
 set +o pipefail
 yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
 set -o pipefail
-"$manager" --sdk_root="$sdk" --install 'platforms;android-37'
+# API 37 can be listed only in preview channels. Keep the requested API,
+# never silently substitute a different compileSdk.
+if [ ! -f "$sdk/platforms/android-37/android.jar" ]; then
+  "$manager" --sdk_root="$sdk" --list --channel=3 --include_obsolete > "$RUNNER_TEMP/rovs-sdk-packages.txt"
+  grep -E 'platforms;android-(37|CinnamonBun)' "$RUNNER_TEMP/rovs-sdk-packages.txt" || true
+  "$manager" --sdk_root="$sdk" --install --channel=3 'platforms;android-37'
+fi
 test -f "$sdk/platforms/android-37/android.jar"
 echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
 echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
