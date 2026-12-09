@@ -128,6 +128,7 @@ jobs:
         with:
           name: client-linux-x86_64
           path: ${{ env.WORKING_DIR }}/target/x86_64-unknown-linux-gnu/release/client
+          if-no-files-found: error
 
   # ============= LINUX ARM64 =============
   build-linux-arm64:
@@ -172,6 +173,7 @@ jobs:
         with:
           name: client-linux-arm64
           path: ${{ env.WORKING_DIR }}/target/aarch64-unknown-linux-gnu/release/client
+          if-no-files-found: error
 
   # ============= LINUX ARMv7 =============
   build-linux-armv7:
@@ -216,6 +218,7 @@ jobs:
         with:
           name: client-linux-armv7
           path: ${{ env.WORKING_DIR }}/target/armv7-unknown-linux-gnueabihf/release/client
+          if-no-files-found: error
 
   # ============= LINUX i686 =============
   build-linux-i686:
@@ -260,6 +263,7 @@ jobs:
         with:
           name: client-linux-i686
           path: ${{ env.WORKING_DIR }}/target/i686-unknown-linux-gnu/release/client
+          if-no-files-found: error
 
   # ============= WINDOWS =============
   build-windows:
@@ -295,6 +299,7 @@ jobs:
         with:
           name: client-windows-x86_64
           path: ${{ env.WORKING_DIR }}/target/x86_64-pc-windows-msvc/release/client.exe
+          if-no-files-found: error
 
   # ============= MACOS =============
   build-macos:
@@ -372,6 +377,7 @@ jobs:
         with:
           name: client-macos-x86_64
           path: ${{ env.WORKING_DIR }}/target/x86_64-apple-darwin/release/client
+          if-no-files-found: error
 
   # ============= ANDROID (arm64-v8a) =============
   build-android-arm64:
@@ -424,6 +430,7 @@ jobs:
         with:
           name: android-arm64-v8a
           path: android-libs/arm64-v8a/libclient.so
+          if-no-files-found: error
 
   # ============= ANDROID (armeabi-v7a) =============
   build-android-armv7:
@@ -476,6 +483,7 @@ jobs:
         with:
           name: android-armeabi-v7a
           path: android-libs/armeabi-v7a/libclient.so
+          if-no-files-found: error
 
   # ============= ANDROID (x86_64) =============
   build-android-x86_64:
@@ -528,6 +536,7 @@ jobs:
         with:
           name: android-x86_64
           path: android-libs/x86_64/libclient.so
+          if-no-files-found: error
 
   # ============= iOS SIMULATOR (x86_64) =============
   # Собираем ios-core НА ЕГО МЕСТЕ, без копирования в rust-client.
@@ -536,7 +545,7 @@ jobs:
   build-ios-simulator:
     name: iOS Simulator (x86_64) - staticlib
     runs-on: macos-latest
-    needs: [check]
+    needs: [check, check-ios-core]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -608,12 +617,13 @@ jobs:
         with:
           name: librovs_ios_simulator_x86_64
           path: ${{ env.IOS_WORKING_DIR }}/target/x86_64-apple-ios/release/librovs_ios_core.a
+          if-no-files-found: error
 
   # ============= iOS DEVICE (aarch64) =============
   build-ios-device:
     name: iOS Device (aarch64) - staticlib
     runs-on: macos-latest
-    needs: [check]
+    needs: [check, check-ios-core]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -685,6 +695,7 @@ jobs:
         with:
           name: librovs_ios_device_aarch64
           path: ${{ env.IOS_WORKING_DIR }}/target/aarch64-apple-ios/release/librovs_ios_core.a
+          if-no-files-found: error
 
   # ============= iOS UNIVERSAL (Fat Binary) =============
   build-ios-universal:
@@ -714,12 +725,14 @@ jobs:
             ios-artifacts/simulator/librovs_ios_core.a \
             ios-artifacts/device/librovs_ios_core.a \
             -output ios-artifacts/universal/librovs_ios_core.a
+          lipo -verify_arch x86_64 arm64 ios-artifacts/universal/librovs_ios_core.a
           file ios-artifacts/universal/librovs_ios_core.a
       - name: Upload universal artifact
         uses: actions/upload-artifact@v4
         with:
           name: librovs_ios_universal
           path: ios-artifacts/universal/librovs_ios_core.a
+          if-no-files-found: error
 
   # ============= SERVER (swg-panel, static musl) =============
   # rust-server is the swg-panel managed server and must ship the panel's
@@ -783,6 +796,7 @@ jobs:
         with:
           name: server-linux-amd64
           path: rust-server/target/x86_64-unknown-linux-musl/release/rovs
+          if-no-files-found: error
 
   build-server-arm64:
     name: Server linux arm64 (static)
@@ -840,6 +854,7 @@ jobs:
         with:
           name: server-linux-arm64
           path: rust-server/target/aarch64-unknown-linux-musl/release/rovs
+          if-no-files-found: error
 
   # ============= UPLOAD ASSETS TO RELEASE =============
   upload-assets:
@@ -858,10 +873,8 @@ jobs:
       - build-ios-universal
       - build-server-amd64
       - build-server-arm64
-    # `always()` on purpose: a cancelled macOS/iOS runner must not withhold the
-    # server and client binaries the panel and LaLune consume. Whatever did build
-    # is attached; a missing asset is reported instead of silently skipped.
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # A stable release must contain every required client and server asset.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -871,20 +884,7 @@ jobs:
       - name: Generate release tag
         id: get_tag
         run: |
-          echo "RELEASE_TAG=$(date +'%Y.%m.%d.%H.%M')" >> $GITHUB_OUTPUT
-      - name: Create GitHub Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.get_tag.outputs.RELEASE_TAG }}
-          name: Release ${{ steps.get_tag.outputs.RELEASE_TAG }}
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+          echo "RELEASE_TAG=$(date -u +'%Y.%m.%d.%H.%M')" >> "$GITHUB_OUTPUT"
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -893,15 +893,13 @@ jobs:
       - name: Prepare assets
         run: |
           mkdir -p release-assets
-          # Every asset is optional: a job the runner cancelled leaves no artifact,
-          # and one missing platform must not cost us the rest of the release.
           copy() {  # copy <artifact path> <asset name>
-            if [ -f "$1" ]; then
-              cp "$1" "release-assets/$2"
-              echo "asset: $2"
-            else
-              echo "::warning::missing artifact for $2 ($1) — skipped"
+            if [ ! -s "$1" ]; then
+              echo "::error::missing or empty artifact for $2 ($1)"
+              exit 1
             fi
+            cp "$1" "release-assets/$2"
+            echo "asset: $2"
           }
           copy artifacts/client-linux-x86_64/client client-linux-x86_64
           copy artifacts/client-linux-arm64/client client-linux-arm64
@@ -915,46 +913,44 @@ jobs:
           copy artifacts/android-x86_64/libclient.so libclient-android-x86_64.so
           copy artifacts/server-linux-amd64/rovs server-linux-amd64
           copy artifacts/server-linux-arm64/rovs server-linux-arm64
-          test -n "$(ls -A release-assets)" || { echo "::error::no artifacts at all"; exit 1; }
-          chmod +x release-assets/client-linux-x86_64 || true
-          chmod +x release-assets/client-linux-arm64 || true
-          chmod +x release-assets/client-linux-armv7 || true
-          chmod +x release-assets/client-linux-i686 || true
-          chmod +x release-assets/client-macos-x86_64 || true
-          chmod +x release-assets/server-linux-amd64 || true
-          chmod +x release-assets/server-linux-arm64 || true
-      - name: Upload assets to release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.get_tag.outputs.RELEASE_TAG }}
-          # fail_on_unmatched_files off: the set above is already the matched subset.
-          fail_on_unmatched_files: false
-          files: release-assets/*
-          token: ${{ secrets.GITHUB_TOKEN }}
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 12
+          chmod +x release-assets/client-linux-x86_64
+          chmod +x release-assets/client-linux-arm64
+          chmod +x release-assets/client-linux-armv7
+          chmod +x release-assets/client-linux-i686
+          chmod +x release-assets/client-macos-x86_64
+          chmod +x release-assets/server-linux-amd64
+          chmod +x release-assets/server-linux-arm64
+      - name: Upload and verify complete draft release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.get_tag.outputs.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" release-assets/* --draft --target "$GITHUB_SHA" --title "Release $RELEASE_TAG" --generate-notes
+          expected=$(find release-assets -maxdepth 1 -type f -printf '%f\n' | sort)
+          actual=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.size > 0) | .name' | sort)
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::Uploaded release assets do not match the complete local set"
+            exit 1
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --latest
 
       - name: Update LATEST file
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_TAG: ${{ steps.get_tag.outputs.RELEASE_TAG }}
         run: |
-          # LATEST is what every consumer (LaLune, installers, swg-panel) resolves to,
-          # so it only moves to a release that carries the FULL set — a release the
-          # macOS/iOS runner dropped out of must not become everybody's default.
-          missing=""
-          for f in client-linux-x86_64 client-windows-x86_64.exe client-macos-x86_64 \
-                   librovs_ios_core.a libclient-android-arm64-v8a.so \
-                   server-linux-amd64 server-linux-arm64; do
-            [ -f "release-assets/$f" ] || missing="$missing $f"
-          done
-          if [ -n "$missing" ]; then
-            echo "::warning::LATEST not moved — release is incomplete:$missing"
+          set -euo pipefail
+          git fetch origin main
+          git checkout -B main origin/main
+          if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            echo "::notice::main advanced during build; leaving LATEST to the next release"
             exit 0
           fi
-          echo "${{ steps.get_tag.outputs.RELEASE_TAG }}" > LATEST
+          echo "$RELEASE_TAG" > LATEST
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add LATEST
-          git commit -m "Update LATEST to ${{ steps.get_tag.outputs.RELEASE_TAG }} [skip ci]"
-          git push
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git diff --cached --quiet && exit 0
+          git commit -m "Update LATEST to $RELEASE_TAG [skip ci]"
+          git push origin HEAD:main
