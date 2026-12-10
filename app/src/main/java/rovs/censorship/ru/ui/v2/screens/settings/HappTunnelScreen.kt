@@ -58,6 +58,7 @@ fun HappTunnelScreen(settingsStore: SettingsStore, version: String, onSettings: 
     val hashes by settingsStore.vkHashes.collectAsStateWithLifecycle("")
     val hashMode by settingsStore.vkHashMode.collectAsStateWithLifecycle("manual")
     val authMode by settingsStore.vkAuthMode.collectAsStateWithLifecycle("vkcalls")
+    val workspaceProvider = authMode == RovsConstants.VkAuth.MODE_WORKSPACE
     val token by settingsStore.vkAccessToken.collectAsStateWithLifecycle("")
     val srtp by settingsStore.srtpMode.collectAsStateWithLifecycle("auto")
     val transport by settingsStore.turnTransport.collectAsStateWithLifecycle("udp")
@@ -141,22 +142,24 @@ fun HappTunnelScreen(settingsStore: SettingsStore, version: String, onSettings: 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 HappField("Пароль туннеля", password, { password = it }, Modifier.weight(1.3f), password = true, enabled = loaded && !busy, compact = true)
                 Box(Modifier.weight(1f)) {
-                if (!linkTokenActive && ownerHashes.isEmpty() && authMode != "auto_js" && hashMode == "manual" || ownerHashes.isNotEmpty()) {
+                if (workspaceProvider) {
+                    Text("VK Workspace: хеши не нужны", color = c.textSecondary, fontSize = 12.sp)
+                } else if (!linkTokenActive && ownerHashes.isEmpty() && authMode != "auto_js" && hashMode == "manual" || ownerHashes.isNotEmpty()) {
                     OutlinedButton(onClick = { showHashes = true }, modifier = Modifier.fillMaxWidth().height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp), enabled = !busy) { Text("Настроить хеши", fontSize = 14.sp, maxLines = 1) }
                 } else {
                     Button(onClick = { if (token.isNotBlank()) showVkSession = true else onVkAuthRequested() }, modifier = Modifier.fillMaxWidth().height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp), enabled = !busy && !linkTokenActive) { Text(if (linkTokenActive) "Токен VK из ссылки" else if (token.isNotBlank()) "Аккаунт VK подключён" else "Войти в VK", fontSize = 14.sp, lineHeight = 16.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                 }
                 }
                 }
-                if (ownerHashes.isNotEmpty()) Text("Хеши владельца: ${ownerHashes.count { it !in removedOwner }} · свои: ${parts.size}", color = c.accent, fontSize = 12.sp)
-                if (ownerHashes.isEmpty() && !linkTokenActive) HappChoice("Режим хешей", when(hashMode) { "auto_api" -> "Авто API"; "auto_js" -> "Авто ВК"; else -> "Ручные хеши" }, listOf("Ручные хеши", "Авто API", "Авто ВК"), ::changeHash,
+                if (!workspaceProvider && ownerHashes.isNotEmpty()) Text("Хеши владельца: ${ownerHashes.count { it !in removedOwner }} · свои: ${parts.size}", color = c.accent, fontSize = 12.sp)
+                if (!workspaceProvider && ownerHashes.isEmpty() && !linkTokenActive) HappChoice("Режим хешей", when(hashMode) { "auto_api" -> "Авто API"; "auto_js" -> "Авто ВК"; else -> "Ручные хеши" }, listOf("Ручные хеши", "Авто API", "Авто ВК"), ::changeHash,
                     compact = true, tone = if(hashMode == "auto_js") orange else green, enabled = !busy,
                     help = "Ручные хеши — шесть хешей звонков без входа в VK. Авто API — получение через API VK. Авто ВК — получение через авторизованный аккаунт VK.")
-                HappChoice("Режим кредов", when(authMode) { "auto_js" -> "Авто ВК"; "legacy" -> "Капча"; else -> "Авто" }, if (ownerHashes.isNotEmpty()) listOf("Авто", "Капча") else listOf("Авто", "Капча", "Авто ВК"), { label ->
-                    val mode = when(label) { "Авто ВК" -> "auto_js"; "Капча" -> "legacy"; else -> "vkcalls" }
+                HappChoice("Режим кредов", when(authMode) { "workspace" -> "VK Workspace"; "auto_js" -> "Авто ВК"; "legacy" -> "Капча"; else -> "Авто" }, if (ownerHashes.isNotEmpty()) listOf("Авто", "Капча", "VK Workspace") else listOf("Авто", "Капча", "Авто ВК", "VK Workspace"), { label ->
+                    val mode = when(label) { "VK Workspace" -> RovsConstants.VkAuth.MODE_WORKSPACE; "Авто ВК" -> "auto_js"; "Капча" -> "legacy"; else -> "vkcalls" }
                     requestAutoJs(mode) { scope.launch { settingsStore.saveVkAuthMode(mode, forProfile = editingProfile) } }
                 },
-                    compact = true, tone = if(authMode == "vkcalls") green else orange, enabled = !busy, help = "Авто — гостевые TURN-креды VK Calls. Капча — браузерный способ с возможной капчей. Авто ВК — креды авторизованного аккаунта.")
+                    compact = true, tone = if(authMode == "vkcalls") green else orange, enabled = !busy, help = "Авто — гостевые TURN-креды VK Calls. Капча — браузерный способ с возможной капчей. Авто ВК — креды авторизованного аккаунта. VK Workspace — отдельный провайдер без VK-хешей.")
                 if (authMode == "legacy") OutlinedButton(
                     onClick = { showCaptcha = true },
                     modifier = Modifier.fillMaxWidth().height(36.dp),

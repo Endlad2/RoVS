@@ -189,7 +189,7 @@ class TunnelService : Service() {
                         }
 
                         val requestedWorkers = intent.getIntExtra("workers_per_hash", 18)
-                        val requestedVkAuthMode = sanitizeVkAuthMode(intent.getStringExtra("vk_auth_mode"))
+                        val requestedVkAuthMode = sanitizeVkAuthMode(intent.getStringExtra("vk_auth_mode") ?: store.vkAuthMode.first())
                         val intentHashes = intent.getStringExtra("vk_hashes") ?: ""
                         val hashesFromLink = intent.getBooleanExtra("vk_hashes_from_link", false)
                         val linkAccessToken = intent.getStringExtra("vk_access_token")
@@ -197,6 +197,7 @@ class TunnelService : Service() {
                             .takeIf { intent.getBooleanExtra("vk_token_from_link", false) && it.isNotBlank() }
                         val configuredHashMode = store.vkHashMode.first()
                         val vkAuthMode = when {
+                            requestedVkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE -> requestedVkAuthMode
                             hashesFromLink && requestedVkAuthMode == RovsConstants.VkAuth.MODE_AUTO_JS -> RovsConstants.VkAuth.MODE_CALLS
                             linkAccessToken != null -> {
                                 if (configuredHashMode == RovsConstants.VkAutoHash.MODE_AUTO_JS) {
@@ -445,6 +446,7 @@ class TunnelService : Service() {
                 TunnelManager.isLoggingEnabled = store.loggingEnabled.first()
                 val configuredHashMode = store.vkHashMode.first()
                 val vkAuthMode = when {
+                    requestedVkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE -> requestedVkAuthMode
                     source.hashesFromLink && requestedVkAuthMode == RovsConstants.VkAuth.MODE_AUTO_JS -> RovsConstants.VkAuth.MODE_CALLS
                     source.tokenFromLink -> {
                         if (configuredHashMode == RovsConstants.VkAutoHash.MODE_AUTO_JS) {
@@ -526,10 +528,7 @@ class TunnelService : Service() {
                 )
                 if (
                     params.peer.isNotEmpty() &&
-                    (
-                        params.vkHashes.isNotEmpty() ||
-                            params.vkHashMode == RovsConstants.VkAutoHash.MODE_AUTO_JS
-                    )
+                    ConnectionStartPolicy.hasNativeCredentials(params.vkAuthMode, params.vkHashMode, params.vkHashes)
                 ) {
                     launch(Dispatchers.Main) {
                         if (isCurrentStart(requestGeneration)) startTunnel(params)
@@ -612,6 +611,7 @@ class TunnelService : Service() {
             var restartScheduled = false
             try {
                 val previous = TunnelManager.getCurrentParams() ?: return@launch
+                if (previous.vkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE) return@launch
                 val store = SettingsStore(applicationContext)
                 val vkHashMode = store.vkHashMode.first()
                 val source = resolveConnectionSource(store) ?: return@launch

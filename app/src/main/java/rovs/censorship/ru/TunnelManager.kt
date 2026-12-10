@@ -1114,7 +1114,7 @@ object TunnelManager {
             cmd.add(hashList.joinToString(","))
         }
         cmd.add("-vk-hash-mode")
-        cmd.add(params.vkHashMode)
+        cmd.add(if (workspaceProvider) RovsConstants.VkAutoHash.MODE_MANUAL else params.vkHashMode)
         if (params.fingerprint.isNotEmpty()) {
             cmd.add("-fingerprint")
             cmd.add(params.fingerprint)

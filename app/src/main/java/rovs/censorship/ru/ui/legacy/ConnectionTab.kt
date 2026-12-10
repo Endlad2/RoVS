@@ -124,19 +124,21 @@ internal fun ConnectionTab(
         )
     }
     val manualHashes = if (activeManualHashes.isNotEmpty()) activeManualHashes else rawManualHashes
+    val workspaceProvider = vkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE
     val accountAutoJsMode = vkAuthMode == RovsConstants.VkAuth.MODE_AUTO_JS
     val hashSettingsLoaded = savedHashMode != null && savedVkAccessToken != null
     val autoHashMode = accountAutoJsMode || (
         savedHashMode != null && savedHashMode != RovsConstants.VkAutoHash.MODE_MANUAL
     )
     val vkTokenActive = savedVkAccessToken?.isNotBlank() == true
-    val hashesReady = hashSettingsLoaded && ConnectionStartPolicy.hasReadyVkCredentials(
+    val hashesReady = (workspaceProvider || hashSettingsLoaded) && ConnectionStartPolicy.hasReadyVkCredentials(
         linkMode = rovsLinkMode,
         linkHashCount = linkHashes.size,
         linkTokenPresent = linkTokenActive,
         autoHashMode = autoHashMode,
         storedTokenPresent = vkTokenActive,
         manualHashCount = manualHashes.size,
+        workspaceProvider = workspaceProvider,
     )
     val peerPortValid = !manualPortsEnabled || serverPeerPort in 1..65535
     val trimmedPeer = peer.trim()
@@ -152,7 +154,7 @@ internal fun ConnectionTab(
     )
     val isValid = startBlocker == null
 
-    fun startIntent(source: ConnectionSource, generationId: Long, salt: String): Intent =
+    fun startIntent(source: ConnectionSource, generationId: Long, salt: String, authMode: String): Intent =
         Intent(context, TunnelService::class.java).apply {
             action = "START"
             putExtra("peer", source.peer)
@@ -164,7 +166,7 @@ internal fun ConnectionTab(
             putExtra("port", 0)
             putExtra("sni", sni)
             putExtra("connection_password", source.password)
-            putExtra("vk_auth_mode", vkAuthMode)
+            putExtra("vk_auth_mode", authMode)
             putExtra("captcha_mode", captchaMode)
             putExtra("captcha_solve_method", captchaSolveMethod)
             putExtra("fingerprint", activeFingerprint)
@@ -186,7 +188,7 @@ internal fun ConnectionTab(
             TunnelManager.isLoggingEnabled = settingsStore.loggingEnabled.first()
             val nextGen = System.currentTimeMillis() / 1000L
             val salt = newTunnelSessionId()
-            val intent = startIntent(source, nextGen, salt)
+            val intent = startIntent(source, nextGen, salt, settingsStore.vkAuthMode.first())
             runCatching { context.startForegroundService(intent) }
                 .onFailure { error ->
                     TunnelManager.updateLog(

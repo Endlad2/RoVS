@@ -6,6 +6,27 @@ import org.junit.Test
 
 class ConnectionStartPolicyTest {
     @Test
+    fun workspaceDoesNotRequireVkCallsCredentials() {
+        for (linkMode in listOf(false, true)) {
+            assertEquals(true, ConnectionStartPolicy.hasReadyVkCredentials(
+                linkMode = linkMode,
+                linkHashCount = 0,
+                linkTokenPresent = false,
+                autoHashMode = false,
+                storedTokenPresent = false,
+                manualHashCount = 0,
+                workspaceProvider = true,
+            ))
+        }
+        assertEquals(true, ConnectionStartPolicy.hasNativeCredentials(
+            RovsConstants.VkAuth.MODE_WORKSPACE, RovsConstants.VkAutoHash.MODE_MANUAL, "",
+        ))
+        assertEquals(false, ConnectionStartPolicy.hasNativeCredentials(
+            RovsConstants.VkAuth.MODE_CALLS, RovsConstants.VkAutoHash.MODE_MANUAL, "",
+        ))
+    }
+
+    @Test
     fun tokenFromParticipantLinkIsReadyWithoutStoredOwnerToken() {
         assertEquals(
             true,

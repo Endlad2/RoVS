@@ -17,12 +17,18 @@ internal object ConnectionStartPolicy {
         autoHashMode: Boolean,
         storedTokenPresent: Boolean,
         manualHashCount: Int,
+        workspaceProvider: Boolean = false,
     ): Boolean = when {
+        workspaceProvider -> true
         linkMode -> linkHashCount > 0 || linkTokenPresent || manualHashCount > 0 ||
             (autoHashMode && storedTokenPresent)
         autoHashMode -> storedTokenPresent
         else -> manualHashCount > 0
     }
+
+    fun hasNativeCredentials(vkAuthMode: String, vkHashMode: String, hashes: String): Boolean =
+        vkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE ||
+            vkHashMode == RovsConstants.VkAutoHash.MODE_AUTO_JS || hashes.isNotBlank()
 
     fun blocker(
         linkMode: Boolean,

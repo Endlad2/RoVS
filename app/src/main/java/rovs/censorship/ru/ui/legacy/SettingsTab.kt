@@ -729,7 +729,7 @@ internal fun SettingsTabContent(
                         )
                     }
 
-                    VkHashModeControls(
+                    if (effectiveVkAuthMode != RovsConstants.VkAuth.MODE_WORKSPACE) VkHashModeControls(
                         hashSettingsLoaded = hashSettingsLoaded,
                         autoHashMode = autoHashMode,
                         savedHashMode = effectiveHashMode,
@@ -756,6 +756,7 @@ internal fun SettingsTabContent(
                         RovsConstants.VkAuth.MODE_CAPTCHA to "Капча",
                         RovsConstants.VkAuth.MODE_CALLS to "Авто",
                         RovsConstants.VkAuth.MODE_AUTO_JS to "Авто ВК",
+                        RovsConstants.VkAuth.MODE_WORKSPACE to "VK Workspace",
                     ).filterNot { (mode, _) ->
                         participantMode && linkHashes.isNotEmpty() && mode == RovsConstants.VkAuth.MODE_AUTO_JS
                     },

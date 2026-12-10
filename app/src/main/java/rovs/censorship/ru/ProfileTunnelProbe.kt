@@ -63,7 +63,7 @@ internal object ProfileTunnelProbe {
         val workspaceProvider = authMode == RovsConstants.VkAuth.MODE_WORKSPACE
         val manualFromLink = source.hashesFromLink && !source.tokenFromLink
         val jsMode = !workspaceProvider && !manualFromLink && (configuredMode == RovsConstants.VkAutoHash.MODE_AUTO_JS || authMode == RovsConstants.VkAuth.MODE_AUTO_JS)
-        val autoApi = !manualFromLink && !jsMode && (source.tokenFromLink || configuredMode == RovsConstants.VkAutoHash.MODE_AUTO_API)
+        val autoApi = !workspaceProvider && !manualFromLink && !jsMode && (source.tokenFromLink || configuredMode == RovsConstants.VkAutoHash.MODE_AUTO_API)
         val token = if (source.tokenFromLink) source.vkAccessToken else store.vkAccessToken.first()
         var createdCall: VkApi.StartedCall? = null
         var process: Process? = null
@@ -93,7 +93,7 @@ internal object ProfileTunnelProbe {
                 "-captcha-mode", store.captchaMode.first(), "-fingerprint", store.selectedFingerprint.first(),
                 "-client-ids", store.activeClientIds.first(), "-gen", (System.currentTimeMillis() / 1000).toString(),
                 "-salt", newTunnelSessionId())
-            if (firstHash.isNotBlank()) command.addAll(listOf("-vk", firstHash))
+            if (!workspaceProvider && firstHash.isNotBlank()) command.addAll(listOf("-vk", firstHash))
             store.customTurnIps.first().takeIf { it.isNotBlank() }?.let { command.addAll(listOf("-custom-turn-ips", it)) }
             val started = ProcessBuilder(command).directory(context.filesDir).redirectErrorStream(true).apply {
                 environment()["LD_LIBRARY_PATH"] = context.applicationInfo.nativeLibraryDir

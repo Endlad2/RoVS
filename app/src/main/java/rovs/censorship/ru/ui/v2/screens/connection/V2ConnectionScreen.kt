@@ -221,17 +221,19 @@ fun V2ConnectionScreen(
     }
     val manualHashes = if (activeManualHashes.isNotEmpty()) activeManualHashes else rawManualHashes
 
+    val workspaceProvider = vkAuthMode == RovsConstants.VkAuth.MODE_WORKSPACE
     val accountAutoJsMode = vkAuthMode == "auto_js"
     val hashSettingsLoaded = savedHashMode != null && savedVkAccessToken != null
     val autoOrInteractive = accountAutoJsMode || (savedHashMode != null && savedHashMode != "manual")
     val hashesReady = savedVkAccessToken?.isNotBlank() == true
-    val readyVkCredentials = hashSettingsLoaded && ConnectionStartPolicy.hasReadyVkCredentials(
+    val readyVkCredentials = (workspaceProvider || hashSettingsLoaded) && ConnectionStartPolicy.hasReadyVkCredentials(
         rovsLinkMode,
         linkHashes.size,
         linkTokenActive,
         autoOrInteractive,
         hashesReady,
         manualHashes.size,
+        workspaceProvider = workspaceProvider,
     )
     val peerPortValid = serverPeerPort in 1..65535
     val trimmedPeer = peer.trim()
@@ -269,7 +271,7 @@ fun V2ConnectionScreen(
                 putExtra("port", 0)
                 putExtra("sni", settingsStore.sni.first())
                 putExtra("connection_password", source.password)
-                putExtra("vk_auth_mode", vkAuthMode)
+                putExtra("vk_auth_mode", settingsStore.vkAuthMode.first())
                 putExtra("captcha_mode", settingsStore.captchaMode.first())
                 putExtra("captcha_solve_method", settingsStore.captchaSolveMethod.first())
                 putExtra("fingerprint", settingsStore.selectedFingerprint.first())
