@@ -208,6 +208,8 @@ class SettingsStore(context: Context, deployScope: Boolean = false, readOnlyProf
         private val TURN_SUBNET_IP_LIMIT = stringPreferencesKey("turn_subnet_ip_limit")
 
         private val USER_AGENT = stringPreferencesKey("user_agent")
+        internal const val WORKSPACE_ARCHIVE_MARKER = "archive:vk_workspace"
+        private val WORKSPACE_LINK_ARCHIVE = stringPreferencesKey("workspace_link_archive")
         private val PROFILE_NAME = stringPreferencesKey("profile_name")
 
         private val DEPLOY_IP = stringPreferencesKey("deploy_ip")
@@ -1081,6 +1083,27 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
         }
     }
 
+    /** Keep unsupported profiles as encrypted data, without any runnable settings. */
+    internal suspend fun archiveWorkspaceProfile(profile: Int, rawLink: String): Boolean {
+        val link = rovs.censorship.ru.ui.legacy.utils.parseWorkspaceLinkForArchive(rawLink) ?: return false
+        val encrypted = runCatching { secureStore.encrypt(rawLink.trim()) }.getOrNull() ?: return false
+        var saved = false
+        dataStore.edit { prefs ->
+            if (!prefs[getProfileKey(PEER, profile)].isNullOrBlank() ||
+                !prefs[getProfileKey(ROVS_LINK, profile)].isNullOrBlank() ||
+                !prefs[getProfileKey(DEPLOY_IP, profile)].isNullOrBlank()
+            ) return@edit
+            prefs[getProfileKey(PROFILE_REMOVED, profile)] = false
+            prefs[getProfileKey(PROFILE_REVISION, profile)] = (prefs[getProfileKey(PROFILE_REVISION, profile)] ?: 0L) + 1L
+            prefs[getProfileKey(WORKSPACE_LINK_ARCHIVE, profile)] = encrypted
+            prefs[getProfileKey(ROVS_LINK, profile)] = WORKSPACE_ARCHIVE_MARKER
+            prefs[getProfileKey(ROVS_LINK_MODE, profile)] = true
+            prefs[getProfileKey(PROFILE_NAME, profile)] = "${link.host} · VK Workspace (без подключения)"
+            saved = true
+        }
+        return saved
+    }
+
     /** A profile slot is considered free when it has neither a peer nor a participant link. */
     internal suspend fun findFirstFreeProfile(): Int? = dataStore.data.map { prefs ->
         (RovsConstants.Profiles.MIN_INDEX..RovsConstants.Profiles.MAX_INDEX).firstOrNull { p ->
@@ -1108,7 +1131,7 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
             listOf(
                 PROFILE_NAME, PEER, SERVER_PEER_PORT, WORKERS_PER_HASH,
                 CONNECTION_PASSWORD, CONNECTION_PASSWORD_ENCRYPTED, CONNECTION_PASSWORD_LOCAL,
-                ROVS_LINK, ROVS_LINK_MODE, LINK_HASHES_REMOVED, SUBSCRIPTION_URL, SUBSCRIPTION_TITLE,
+                ROVS_LINK, ROVS_LINK_MODE, WORKSPACE_LINK_ARCHIVE, LINK_HASHES_REMOVED, SUBSCRIPTION_URL, SUBSCRIPTION_TITLE,
                 SUBSCRIPTION_UUID, SUBSCRIPTION_NODE, SUBSCRIPTION_POWER,
             ).forEach { key -> prefs.remove(getProfileKey(key, profile)) }
             val active = prefs[ACTIVE_PROFILE] ?: RovsConstants.Profiles.MIN_INDEX

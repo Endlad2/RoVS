@@ -88,21 +88,26 @@ fun encryptRovsPayload(plaintext: String): String {
     }.getOrElse { "" }
 }
 
-fun parseRovsLink(raw: String): RovsLink? {
+fun parseRovsLink(raw: String): RovsLink? = parseRovsLink(raw, allowWorkspaceArchive = false)
+
+internal fun parseWorkspaceLinkForArchive(raw: String): RovsLink? =
+    parseRovsLink(raw, allowWorkspaceArchive = true)
+
+private fun parseRovsLink(raw: String, allowWorkspaceArchive: Boolean): RovsLink? {
     val trimmed = raw.trim()
     if (!trimmed.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) return null
     val payload = trimmed.drop(ROVS_LINK_PREFIX.length).trim()
     if (payload.isEmpty()) return null
     // Open formats never need decryption: v2 connect query and legacy password@host:port.
-    if (payload.startsWith("connect?", ignoreCase = true)) return parseOpenRovsLink(payload)
-    if (payload.contains('@')) return parseLegacyRovsLink(payload)
+    if (payload.startsWith("connect?", ignoreCase = true)) return parseOpenRovsLink(payload, allowWorkspaceArchive)
+    if (payload.contains('@')) return if (allowWorkspaceArchive) null else parseLegacyRovsLink(payload)
     val bytes = decodeBase64Safe(payload) ?: return null
     val decoded = (decryptLinkBytes(bytes, cipherKey) ?: decryptLinkBytes(bytes, legacyCipherKey))
         ?: return null
-    return parseDecodedRovsLink(decoded)
+    return parseDecodedRovsLink(decoded, allowWorkspaceArchive)
 }
 
-private fun parseDecodedRovsLink(decodedRaw: String): RovsLink? {
+private fun parseDecodedRovsLink(decodedRaw: String, allowWorkspaceArchive: Boolean): RovsLink? {
     val decoded = decodedRaw.trim()
     if (decoded.isEmpty()) return null
     val body = if (decoded.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) {
@@ -112,17 +117,17 @@ private fun parseDecodedRovsLink(decodedRaw: String): RovsLink? {
     }
     if (body.isEmpty()) return null
     return when {
-        body.startsWith("connect?", ignoreCase = true) -> parseOpenRovsLink(body)
-        body.contains('@') -> parseLegacyRovsLink(body)
-        body.contains("host=") -> parseOpenRovsLink("connect?$body")
+        body.startsWith("connect?", ignoreCase = true) -> parseOpenRovsLink(body, allowWorkspaceArchive)
+        body.contains('@') -> if (allowWorkspaceArchive) null else parseLegacyRovsLink(body)
+        body.contains("host=") -> parseOpenRovsLink("connect?$body", allowWorkspaceArchive)
         else -> null
     }
 }
 
-private fun parseOpenRovsLink(body: String): RovsLink? {
+private fun parseOpenRovsLink(body: String, allowWorkspaceArchive: Boolean): RovsLink? {
     if (!body.startsWith("connect?", ignoreCase = true)) return null
     val uri = runCatching { java.net.URI("rovs://$body") }.getOrNull() ?: return null
-    return parseRovsV2(uri)
+    return parseRovsV2(uri, allowWorkspaceArchive)
 }
 
 private fun parseLegacyRovsLink(body: String): RovsLink? {
@@ -164,7 +169,7 @@ fun RovsLink.peerAddress(): String {
     return "$formattedHost:$port"
 }
 
-private fun parseRovsV2(uri: java.net.URI): RovsLink? {
+private fun parseRovsV2(uri: java.net.URI, allowWorkspaceArchive: Boolean): RovsLink? {
     if (uri.rawUserInfo != null || uri.port != -1 || uri.rawPath.orEmpty().isNotEmpty()) return null
     val parameters = parseRawQuery(uri.rawQuery ?: return null) ?: return null
     if (parameters["v"]?.let(::decodeQueryComponent) != "2") return null
@@ -173,10 +178,11 @@ private fun parseRovsV2(uri: java.net.URI): RovsLink? {
     val port = parameters["peer"]?.let(::decodeQueryComponent)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
     val password = parameters["password"]?.let(::decodeQueryComponent)?.trim().orEmpty()
     if (password.isNotEmpty() && password.any(Char::isWhitespace)) return null
-    // Android currently has no provider selector for imported links. Do not silently
-    // connect with the default transport when a link requests a different provider.
-    parameters["provider"]?.let {
-        if (decodeQueryComponent(it) != "vk_calls") return null
+    val provider = parameters["provider"]?.let { decodeQueryComponent(it) ?: return null }
+    if (allowWorkspaceArchive) {
+        if (provider != "vk_workspace" || password.isBlank()) return null
+    } else if (provider != null && provider != "vk_calls") {
+        return null
     }
     val hashes = parameters["hashes"]?.let(::parseLinkHashes) ?: emptyList()
     if (parameters.containsKey("hashes") && hashes.isEmpty()) return null

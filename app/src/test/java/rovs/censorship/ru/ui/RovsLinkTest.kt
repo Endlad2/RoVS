@@ -5,6 +5,7 @@ import rovs.censorship.ru.ui.legacy.utils.encryptRovsPayload
 import rovs.censorship.ru.ui.legacy.utils.formatRovsLink
 import rovs.censorship.ru.ui.legacy.utils.generate16CharPassword
 import rovs.censorship.ru.ui.legacy.utils.isValidTunnelPassword
+import rovs.censorship.ru.ui.legacy.utils.parseWorkspaceLinkForArchive
 import rovs.censorship.ru.ui.legacy.utils.parseRovsLink
 import rovs.censorship.ru.ui.legacy.utils.peerAddress
 import org.junit.Assert.assertEquals
@@ -15,6 +16,25 @@ import org.junit.Test
 
 class RovsLinkTest {
     private fun enc(plain: String): String = "rovs://" + encryptRovsPayload(plain)
+
+    @Test
+    fun workspaceLinkIsImportableAsDataButNeverAsConnection() {
+        val payload = "connect?v=2&host=example.test&peer=46100&password=sample-password" +
+            "&provider=vk_workspace&hashes=abcdefghijklmnop1+abcdefghijklmnop2+abcdefghijklmnop3"
+        for (link in listOf("rovs://$payload", enc(payload))) {
+            val imported = parseWorkspaceLinkForArchive(link)
+            assertEquals("example.test", imported?.host)
+            assertEquals(46100, imported?.port)
+            assertEquals(3, imported?.hashes?.size)
+            assertNull(parseRovsLink(link))
+        }
+        for (invalid in listOf(
+            payload.replace("vk_workspace", "vk_calls"),
+            payload.replace("vk_workspace", "unknown"),
+            payload.replace("sample-password", ""),
+            payload + "&provider=vk_calls",
+        )) assertNull(parseWorkspaceLinkForArchive("rovs://$invalid"))
+    }
 
     @Test
     fun keepsFirstPayloadCharacterInPlainAndWrappedLinks() {
