@@ -147,7 +147,8 @@ jobs:
   # ============= LINUX ARMv7 =============
   build-linux-armv7:
     name: Linux ARMv7
-    runs-on: ubuntu-latest
+    # Keep the ARM hard-float cross compiler on a stable Ubuntu LTS image.
+    runs-on: ubuntu-24.04
     needs: [check]
     steps:
       - name: Checkout code
@@ -433,7 +434,8 @@ jobs:
   build-android-apk:
     name: Android APK (all ABIs + universal)
     runs-on: ubuntu-latest
-    needs: [build-linux, build-linux-arm64, build-linux-armv7, build-linux-i686, build-windows, build-android-arm64, build-android-armv7, build-android-x86_64, build-server-amd64, build-server-arm64]
+    # APK packaging only consumes Android native artifacts.
+    needs: [build-android-arm64, build-android-armv7, build-android-x86_64]
     permissions:
       contents: read
     steps:
