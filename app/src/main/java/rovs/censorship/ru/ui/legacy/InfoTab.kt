@@ -349,6 +349,34 @@ fun InfoTab(
             )
 
             ProjectLinkRow(
+                title = "Endlad7373",
+                subtitle = "Разработчик RoVS",
+                onClick = { openUrlInBrowser(context, "https://github.com/Endlad2") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            )
+
+            ProjectLinkRow(
+                title = "luminescq",
+                subtitle = "Автор дизайна интерфейса (design by luminescq)",
+                onClick = { openUrlInBrowser(context, "https://github.com/luminescq") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            )
+
+            ProjectLinkRow(
                 title = "Репозиторий RoVS",
                 subtitle = "Исходники и релизы приложения",
                 onClick = { openUrlInBrowser(context, RepositoryUrl) },

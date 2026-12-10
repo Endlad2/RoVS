@@ -67,6 +67,12 @@ private data class V2TeamMember(
 
 private val teamMembers = listOf(
     V2TeamMember(
+        name = "Endlad7373",
+        description = "Разработчик проекта RoVS.",
+        githubUrl = "https://github.com/Endlad2",
+        username = "Endlad2",
+    ),
+    V2TeamMember(
         name = "amurcanov",
         description = "Создатель и разработчик оригинального проекта CSQTT.",
         githubUrl = "https://github.com/amurcanov",
@@ -86,7 +92,7 @@ private val teamMembers = listOf(
     ),
     V2TeamMember(
         name = "luminescq",
-        description = "Участник сообщества. Рисовал дизайн для этого приложения (RoVS).",
+        description = "Автор дизайна интерфейса приложения RoVS.",
         githubUrl = "https://github.com/luminescq",
         username = "luminescq",
     ),
