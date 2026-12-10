@@ -137,6 +137,7 @@ internal suspend fun SettingsStore.saveImportedLink(
             vkAccessToken = parsed.vkAccessToken,
             power = parsed.power,
             name = customName?.trim()?.ifBlank { null } ?: parsed.host,
+            provider = parsed.provider,
         ),
         participantLink = rawLink.takeIf { parsed.hashes.isNotEmpty() },
     )

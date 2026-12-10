@@ -78,7 +78,6 @@ import rovs.censorship.ru.defaultProfileName
 import rovs.censorship.ru.newTunnelSessionId
 import rovs.censorship.ru.resolveConnectionSource
 import rovs.censorship.ru.showRaisedToast
-import rovs.censorship.ru.ui.legacy.utils.parseWorkspaceLinkForArchive
 import rovs.censorship.ru.ui.legacy.utils.parseRovsLink
 import rovs.censorship.ru.ui.v2.components.V2Card
 import rovs.censorship.ru.ui.v2.components.V2CircleIconButton
@@ -312,19 +311,6 @@ fun V2ConnectionScreen(
         }
     }
 
-    suspend fun tryArchiveWorkspace(text: String): Boolean {
-        if (parseWorkspaceLinkForArchive(text) == null) return false
-        val slot = settingsStore.findFirstFreeProfile()
-        val message = when {
-            slot == null -> "Нет свободных профилей"
-            settingsStore.archiveWorkspaceProfile(slot, text) ->
-                "Профиль VK Workspace сохранён. Подключение в этой сборке не поддерживается."
-            else -> "Не удалось сохранить профиль VK Workspace"
-        }
-        context.showRaisedToast(message, Toast.LENGTH_LONG)
-        return true
-    }
-
     fun toggleTunnel() {
         if (profileChecking) return
         if (tunnelRunning || tunnelStarting || autoPausedForWifi) {
@@ -548,7 +534,6 @@ fun V2ConnectionScreen(
                 val text = (item?.text?.toString() ?: item?.uri?.toString()).orEmpty().trim()
                 val parsed = parseRovsLink(text)
                 if (parsed == null) {
-                    if (tryArchiveWorkspace(text)) return@launch
                     val message = if (text.startsWith("rovs://", ignoreCase = true)) {
                         "Некорректная ссылка RoVS или неподдерживаемый тип подключения"
                     } else {
@@ -654,11 +639,7 @@ fun V2ConnectionScreen(
                         }
                     }
                 } else {
-                    scope.launch {
-                        if (!tryArchiveWorkspace(text)) {
-                            context.showRaisedToast("QR-код не содержит поддерживаемую ссылку RoVS", Toast.LENGTH_SHORT)
-                        }
-                    }
+                    context.showRaisedToast("QR-код не содержит поддерживаемую ссылку RoVS", Toast.LENGTH_SHORT)
                 }
             },
         )

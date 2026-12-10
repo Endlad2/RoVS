@@ -167,6 +167,7 @@ fun V2EditProfileModal(
                 hashes = parsedParticipantLink?.hashes.orEmpty(),
                 token = parsedParticipantLink?.vkAccessToken.orEmpty(),
                 power = parsedParticipantLink?.power,
+                provider = parsedParticipantLink?.provider,
             )
             val workerCount = workers.toInt().coerceAtMost(workersCap)
             scope.launch {

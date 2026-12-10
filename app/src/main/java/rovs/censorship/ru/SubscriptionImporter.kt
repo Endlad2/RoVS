@@ -23,6 +23,7 @@ internal data class SubscriptionNode(
     val power: Int?,
     val hashes: List<String>,
     val subUuid: String?,
+    val provider: String? = null,
 )
 
 internal data class SubscriptionPreview(
@@ -48,6 +49,7 @@ internal data class SubscriptionProfileWrite(
     val title: String,
     val url: String,
     val subUuid: String?,
+    val provider: String? = null,
 )
 
 internal data class SubscriptionImportSummary(
@@ -270,6 +272,7 @@ internal object SubscriptionImporter {
         title = title,
         url = url,
         subUuid = subUuid,
+        provider = provider,
     )
 
     private fun ProfileConnectionSnapshot.endpointKey(): String? {
@@ -487,6 +490,7 @@ internal object SubscriptionImporter {
             power = readPower(obj) ?: parsed.power,
             hashes = parsed.hashes,
             subUuid = obj.optString("sub_uuid").trim().ifEmpty { null },
+            provider = parsed.provider,
         )
     }
 
@@ -531,6 +535,7 @@ internal object SubscriptionImporter {
                 power = parsed.power,
                 hashes = parsed.hashes,
                 subUuid = null,
+                provider = parsed.provider,
             )
         }
         if (nodes.isEmpty()) return ParseResult.Invalid("Не удалось расшифровать конфигурацию")

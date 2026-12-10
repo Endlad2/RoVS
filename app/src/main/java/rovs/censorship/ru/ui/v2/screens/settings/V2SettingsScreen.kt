@@ -459,7 +459,7 @@ fun V2SettingsScreen(
                 )
             }
             // Режим хешей + под-действие (соединять только для ручных хешей)
-            if (hashSettingsLoaded && (!participantMode || linkHashes.isEmpty())) {
+            if (effectiveVkAuthMode != RovsConstants.VkAuth.MODE_WORKSPACE && hashSettingsLoaded && (!participantMode || linkHashes.isEmpty())) {
                 val showHashSubAction = !participantMode || !linkTokenActive
                 val joinWithManualHashes = !autoHashMode && showHashSubAction
 

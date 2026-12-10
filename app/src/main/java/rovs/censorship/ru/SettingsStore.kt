@@ -65,6 +65,7 @@ internal data class ImportedConnectionSettings(
     val vkAccessToken: String = "",
     val power: Int? = null,
     val name: String? = null,
+    val provider: String? = null,
 )
 
 internal data class TunnelAuthSnapshot(
@@ -902,7 +903,7 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
                     prefs[getProfileKey(ROVS_LINK, profile)] = rovs.censorship.ru.ui.legacy.utils.formatRovsLink(
                         host = peer.trim(), peer = serverPeerPort.coerceIn(1, 65535),
                         password = connectionPassword, hashes = link.hashes,
-                        token = link.vkAccessToken, power = link.power,
+                        token = link.vkAccessToken, power = link.power, provider = link.provider,
                     )
                 }
             }
@@ -925,6 +926,8 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
     suspend fun saveProfileParticipantLink(profile: Int, link: String) {
         dataStore.edit { prefs ->
             prefs[getProfileKey(ROVS_LINK, profile)] = link.trim()
+            prefs.remove(getProfileKey(WORKSPACE_LINK_ARCHIVE, profile))
+            applyImportedProvider(prefs, profile, rovs.censorship.ru.ui.legacy.utils.parseRovsLink(link)?.provider)
             prefs.remove(getProfileKey(LINK_HASHES_REMOVED, profile))
         }
     }
@@ -961,6 +964,8 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
             if (participantLink != null) prefs[getProfileKey(ROVS_LINK, profile)] = participantLink
             else prefs.remove(getProfileKey(ROVS_LINK, profile))
             prefs.remove(getProfileKey(LINK_HASHES_REMOVED, profile))
+            prefs.remove(getProfileKey(WORKSPACE_LINK_ARCHIVE, profile))
+            applyImportedProvider(prefs, profile, imported.provider)
             prefs.remove(getProfileKey(SUBSCRIPTION_URL, profile))
             prefs.remove(getProfileKey(SUBSCRIPTION_TITLE, profile))
             prefs.remove(getProfileKey(SUBSCRIPTION_UUID, profile))
@@ -977,13 +982,13 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
-            if (hashes.isNotEmpty()) {
+            if (imported.provider != "vk_workspace" && hashes.isNotEmpty()) {
                 prefs[getProfileKey(VK_HASHES, profile)] = if (participantLink == null) hashes.joinToString(",") else ""
                 prefs[getProfileKey(VK_HASH_MODE, profile)] = RovsConstants.VkAutoHash.MODE_MANUAL
                 prefs[getProfileKey(VK_AUTH_MODE, profile)] = RovsConstants.VkAuth.MODE_CALLS
             }
 
-            if (imported.vkAccessToken.isNotBlank()) {
+            if (imported.provider != "vk_workspace" && imported.vkAccessToken.isNotBlank()) {
                 prefs.putSecret(VK_ACCESS_TOKEN_ENCRYPTED, VK_ACCESS_TOKEN, imported.vkAccessToken, profile)
                 prefs[getProfileKey(VK_ACCESS_TOKEN_USER_ID, profile)] = ""
                 prefs[getProfileKey(VK_AUTH_MODE, profile)] = RovsConstants.VkAuth.MODE_CALLS
@@ -1076,32 +1081,60 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
                     prefs[getProfileKey(SUBSCRIPTION_POWER, profile)] = power
                 }
 
-                if (write.hashes.isNotEmpty()) {
+                applyImportedProvider(prefs, profile, write.provider)
+                if (write.provider != "vk_workspace" && write.hashes.isNotEmpty()) {
                     prefs[getProfileKey(VK_HASHES, profile)] = write.hashes.joinToString(",")
                 }
             }
         }
     }
 
-    /** Keep unsupported profiles as encrypted data, without any runnable settings. */
-    internal suspend fun archiveWorkspaceProfile(profile: Int, rawLink: String): Boolean {
-        val link = rovs.censorship.ru.ui.legacy.utils.parseWorkspaceLinkForArchive(rawLink) ?: return false
-        val encrypted = runCatching { secureStore.encrypt(rawLink.trim()) }.getOrNull() ?: return false
-        var saved = false
-        dataStore.edit { prefs ->
-            if (!prefs[getProfileKey(PEER, profile)].isNullOrBlank() ||
-                !prefs[getProfileKey(ROVS_LINK, profile)].isNullOrBlank() ||
-                !prefs[getProfileKey(DEPLOY_IP, profile)].isNullOrBlank()
-            ) return@edit
-            prefs[getProfileKey(PROFILE_REMOVED, profile)] = false
-            prefs[getProfileKey(PROFILE_REVISION, profile)] = (prefs[getProfileKey(PROFILE_REVISION, profile)] ?: 0L) + 1L
-            prefs[getProfileKey(WORKSPACE_LINK_ARCHIVE, profile)] = encrypted
-            prefs[getProfileKey(ROVS_LINK, profile)] = WORKSPACE_ARCHIVE_MARKER
-            prefs[getProfileKey(ROVS_LINK_MODE, profile)] = true
-            prefs[getProfileKey(PROFILE_NAME, profile)] = "${link.host} · VK Workspace (без подключения)"
-            saved = true
+    private fun applyImportedProvider(prefs: MutablePreferences, profile: Int, provider: String?) {
+        val authKey = getProfileKey(VK_AUTH_MODE, profile)
+        val hashKey = getProfileKey(VK_HASH_MODE, profile)
+        when (provider) {
+            "vk_workspace" -> {
+                prefs[authKey] = RovsConstants.VkAuth.MODE_WORKSPACE
+                prefs[hashKey] = RovsConstants.VkAutoHash.MODE_MANUAL
+            }
+            "vk_calls" -> if (prefs[authKey] == RovsConstants.VkAuth.MODE_WORKSPACE) {
+                prefs[authKey] = RovsConstants.VkAuth.MODE_CALLS
+                prefs[hashKey] = RovsConstants.VkAutoHash.MODE_MANUAL
+            }
         }
-        return saved
+    }
+
+    /** Restore profiles archived by older builds. Leave unreadable archives intact. */
+    private suspend fun migrateWorkspaceArchives() {
+        dataStore.edit { prefs ->
+            for (profile in RovsConstants.Profiles.MIN_INDEX..RovsConstants.Profiles.MAX_INDEX) {
+                val linkKey = getProfileKey(ROVS_LINK, profile)
+                val archiveKey = getProfileKey(WORKSPACE_LINK_ARCHIVE, profile)
+                if (prefs[linkKey] != WORKSPACE_ARCHIVE_MARKER) continue
+                val raw = runCatching { secureStore.decrypt(prefs[archiveKey]) }.getOrNull() ?: continue
+                val link = rovs.censorship.ru.ui.legacy.utils.parseRovsLink(raw) ?: continue
+                if (link.provider != "vk_workspace" || link.password.isBlank()) continue
+                val host = link.host.trim().removePrefix("[").removeSuffix("]")
+                prefs[getProfileKey(PEER, profile)] = if (host.contains(':')) "[$host]:${link.port}" else host
+                prefs[getProfileKey(SERVER_PEER_PORT, profile)] = link.port
+                prefs[getProfileKey(CONNECTION_PASSWORD_LOCAL, profile)] = link.password
+                prefs.remove(getProfileKey(CONNECTION_PASSWORD, profile))
+                prefs.remove(getProfileKey(CONNECTION_PASSWORD_ENCRYPTED, profile))
+                prefs[getProfileKey(ROVS_LINK_MODE, profile)] = false
+                prefs.remove(linkKey)
+                prefs.remove(archiveKey)
+                prefs.remove(getProfileKey(LINK_HASHES_REMOVED, profile))
+                prefs[getProfileKey(PROFILE_REMOVED, profile)] = false
+                prefs[getProfileKey(PROFILE_REVISION, profile)] = (prefs[getProfileKey(PROFILE_REVISION, profile)] ?: 0L) + 1L
+                val nameKey = getProfileKey(PROFILE_NAME, profile)
+                if (prefs[nameKey].orEmpty().endsWith(" · VK Workspace (без подключения)")) {
+                    prefs[nameKey] = "${link.host} · VK Workspace"
+                }
+                link.power?.let { prefs[getProfileKey(WORKERS_PER_HASH, profile)] = WorkerCountPolicy.normalize(it) }
+                applyImportedProvider(prefs, profile, link.provider)
+                PingResultsCache.removeProfile(profile)
+            }
+        }
     }
 
     /** A profile slot is considered free when it has neither a peer nor a participant link. */
@@ -1366,6 +1399,7 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
                 migrateLegacyWhitelistMode()
                 migrateSubscriptionMeta()
                 migrateDeployServerNames()
+                migrateWorkspaceArchives()
             }
         }
         if (readOnlyProfile == null && uiCacheStarted.compareAndSet(false, true)) {
@@ -1593,6 +1627,8 @@ private val DEPLOY_LAST_INSPECTION_PANEL = booleanPreferencesKey("deploy_last_in
             val profile = prefs[ACTIVE_PROFILE] ?: 0
             prefs[getProfileKey(ROVS_LINK, profile)] = link
             prefs[getProfileKey(ROVS_LINK_MODE, profile)] = true
+            prefs.remove(getProfileKey(WORKSPACE_LINK_ARCHIVE, profile))
+            applyImportedProvider(prefs, profile, rovs.censorship.ru.ui.legacy.utils.parseRovsLink(link)?.provider)
             // a new link from the owner (QR, rovs:// link) starts with all of its hashes in use
             prefs.remove(getProfileKey(LINK_HASHES_REMOVED, profile))
         }

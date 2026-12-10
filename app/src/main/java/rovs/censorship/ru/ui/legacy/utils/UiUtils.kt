@@ -12,6 +12,7 @@ data class RovsLink(
     val hashes: List<String> = emptyList(),
     val vkAccessToken: String = "",
     val power: Int? = null,
+    val provider: String? = null,
 )
 
 /** Power/thread limit from an untrusted link or subscription. */
@@ -88,26 +89,21 @@ fun encryptRovsPayload(plaintext: String): String {
     }.getOrElse { "" }
 }
 
-fun parseRovsLink(raw: String): RovsLink? = parseRovsLink(raw, allowWorkspaceArchive = false)
-
-internal fun parseWorkspaceLinkForArchive(raw: String): RovsLink? =
-    parseRovsLink(raw, allowWorkspaceArchive = true)
-
-private fun parseRovsLink(raw: String, allowWorkspaceArchive: Boolean): RovsLink? {
+fun parseRovsLink(raw: String): RovsLink? {
     val trimmed = raw.trim()
     if (!trimmed.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) return null
     val payload = trimmed.drop(ROVS_LINK_PREFIX.length).trim()
     if (payload.isEmpty()) return null
     // Open formats never need decryption: v2 connect query and legacy password@host:port.
-    if (payload.startsWith("connect?", ignoreCase = true)) return parseOpenRovsLink(payload, allowWorkspaceArchive)
-    if (payload.contains('@')) return if (allowWorkspaceArchive) null else parseLegacyRovsLink(payload)
+    if (payload.startsWith("connect?", ignoreCase = true)) return parseOpenRovsLink(payload)
+    if (payload.contains('@')) return parseLegacyRovsLink(payload)
     val bytes = decodeBase64Safe(payload) ?: return null
     val decoded = (decryptLinkBytes(bytes, cipherKey) ?: decryptLinkBytes(bytes, legacyCipherKey))
         ?: return null
-    return parseDecodedRovsLink(decoded, allowWorkspaceArchive)
+    return parseDecodedRovsLink(decoded)
 }
 
-private fun parseDecodedRovsLink(decodedRaw: String, allowWorkspaceArchive: Boolean): RovsLink? {
+private fun parseDecodedRovsLink(decodedRaw: String): RovsLink? {
     val decoded = decodedRaw.trim()
     if (decoded.isEmpty()) return null
     val body = if (decoded.startsWith(ROVS_LINK_PREFIX, ignoreCase = true)) {
@@ -117,17 +113,17 @@ private fun parseDecodedRovsLink(decodedRaw: String, allowWorkspaceArchive: Bool
     }
     if (body.isEmpty()) return null
     return when {
-        body.startsWith("connect?", ignoreCase = true) -> parseOpenRovsLink(body, allowWorkspaceArchive)
-        body.contains('@') -> if (allowWorkspaceArchive) null else parseLegacyRovsLink(body)
-        body.contains("host=") -> parseOpenRovsLink("connect?$body", allowWorkspaceArchive)
+        body.startsWith("connect?", ignoreCase = true) -> parseOpenRovsLink(body)
+        body.contains('@') -> parseLegacyRovsLink(body)
+        body.contains("host=") -> parseOpenRovsLink("connect?$body")
         else -> null
     }
 }
 
-private fun parseOpenRovsLink(body: String, allowWorkspaceArchive: Boolean): RovsLink? {
+private fun parseOpenRovsLink(body: String): RovsLink? {
     if (!body.startsWith("connect?", ignoreCase = true)) return null
     val uri = runCatching { java.net.URI("rovs://$body") }.getOrNull() ?: return null
-    return parseRovsV2(uri, allowWorkspaceArchive)
+    return parseRovsV2(uri)
 }
 
 private fun parseLegacyRovsLink(body: String): RovsLink? {
@@ -169,7 +165,7 @@ fun RovsLink.peerAddress(): String {
     return "$formattedHost:$port"
 }
 
-private fun parseRovsV2(uri: java.net.URI, allowWorkspaceArchive: Boolean): RovsLink? {
+private fun parseRovsV2(uri: java.net.URI): RovsLink? {
     if (uri.rawUserInfo != null || uri.port != -1 || uri.rawPath.orEmpty().isNotEmpty()) return null
     val parameters = parseRawQuery(uri.rawQuery ?: return null) ?: return null
     if (parameters["v"]?.let(::decodeQueryComponent) != "2") return null
@@ -179,11 +175,8 @@ private fun parseRovsV2(uri: java.net.URI, allowWorkspaceArchive: Boolean): Rovs
     val password = parameters["password"]?.let(::decodeQueryComponent)?.trim().orEmpty()
     if (password.isNotEmpty() && password.any(Char::isWhitespace)) return null
     val provider = parameters["provider"]?.let { decodeQueryComponent(it) ?: return null }
-    if (allowWorkspaceArchive) {
-        if (provider != "vk_workspace" || password.isBlank()) return null
-    } else if (provider != null && provider != "vk_calls") {
-        return null
-    }
+    if (provider != null && provider != "vk_calls" && provider != "vk_workspace") return null
+    if (provider == "vk_workspace" && password.isBlank()) return null
     val hashes = parameters["hashes"]?.let(::parseLinkHashes) ?: emptyList()
     if (parameters.containsKey("hashes") && hashes.isEmpty()) return null
     val vkAccessToken = parameters["token"]?.let(::parseLinkVkAccessToken).orEmpty()
@@ -194,7 +187,9 @@ private fun parseRovsV2(uri: java.net.URI, allowWorkspaceArchive: Boolean): Rovs
             ?.let(::decodeQueryComponent)
             ?.toIntOrNull(),
     )
-    return RovsLink(host, port, password, hashes, vkAccessToken, power)
+    val workspace = provider == "vk_workspace"
+    return RovsLink(host, port, password, if (workspace) emptyList() else hashes,
+        if (workspace) "" else vkAccessToken, power, provider)
 }
 
 private fun parseRawQuery(rawQuery: String): Map<String, String>? {
@@ -320,6 +315,7 @@ fun formatRovsLink(
     hashes: List<String> = emptyList(),
     token: String = "",
     power: Int? = null,
+    provider: String? = null,
 ): String {
     val queryParts = mutableListOf(
         "v=2",
@@ -327,9 +323,10 @@ fun formatRovsLink(
         "peer=$peer",
         "password=${encodeLinkComponent(password)}",
     )
-    if (hashes.isNotEmpty()) {
+    provider?.let { queryParts.add("provider=${encodeLinkComponent(it)}") }
+    if (provider != "vk_workspace" && hashes.isNotEmpty()) {
         queryParts.add("hashes=" + hashes.joinToString("+") { encodeLinkComponent(it) })
-    } else if (token.isNotEmpty()) {
+    } else if (provider != "vk_workspace" && token.isNotEmpty()) {
         queryParts.add("token=${encodeLinkComponent(token)}")
     }
     normalizeRovsPower(power)?.let { queryParts.add("power=$it") }

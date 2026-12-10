@@ -5,7 +5,6 @@ import rovs.censorship.ru.ui.legacy.utils.encryptRovsPayload
 import rovs.censorship.ru.ui.legacy.utils.formatRovsLink
 import rovs.censorship.ru.ui.legacy.utils.generate16CharPassword
 import rovs.censorship.ru.ui.legacy.utils.isValidTunnelPassword
-import rovs.censorship.ru.ui.legacy.utils.parseWorkspaceLinkForArchive
 import rovs.censorship.ru.ui.legacy.utils.parseRovsLink
 import rovs.censorship.ru.ui.legacy.utils.peerAddress
 import org.junit.Assert.assertEquals
@@ -18,22 +17,20 @@ class RovsLinkTest {
     private fun enc(plain: String): String = "rovs://" + encryptRovsPayload(plain)
 
     @Test
-    fun workspaceLinkIsImportableAsDataButNeverAsConnection() {
-        val payload = "connect?v=2&host=example.test&peer=46100&password=sample-password" +
-            "&provider=vk_workspace&hashes=abcdefghijklmnop1+abcdefghijklmnop2+abcdefghijklmnop3"
-        for (link in listOf("rovs://$payload", enc(payload))) {
-            val imported = parseWorkspaceLinkForArchive(link)
-            assertEquals("example.test", imported?.host)
-            assertEquals(46100, imported?.port)
-            assertEquals(3, imported?.hashes?.size)
-            assertNull(parseRovsLink(link))
+    fun workspaceLinksAreRunnableAndPreserveProvider() {
+        val payload = "connect?v=2&host=example.test&peer=46100&password=sample-password&provider=vk_workspace"
+        for (link in listOf("rovs://$payload", enc(payload), enc(payload + "&hashes=abcdefghijklmnop1"))) {
+            val imported = requireNotNull(parseRovsLink(link))
+            assertEquals("example.test", imported.host)
+            assertEquals(46100, imported.port)
+            assertEquals("vk_workspace", imported.provider)
+            assertEquals("sample-password", imported.password)
+            assertTrue(imported.hashes.isEmpty())
         }
-        for (invalid in listOf(
-            payload.replace("vk_workspace", "vk_calls"),
-            payload.replace("vk_workspace", "unknown"),
-            payload.replace("sample-password", ""),
-            payload + "&provider=vk_calls",
-        )) assertNull(parseWorkspaceLinkForArchive("rovs://$invalid"))
+        val formatted = formatRovsLink("example.test", 46100, "sample-password", provider = "vk_workspace")
+        assertEquals("vk_workspace", parseRovsLink(formatted)?.provider)
+        assertNull(parseRovsLink("rovs://" + payload.replace("sample-password", "")))
+        assertNull(parseRovsLink("rovs://$payload&provider=vk_calls"))
     }
 
     @Test
