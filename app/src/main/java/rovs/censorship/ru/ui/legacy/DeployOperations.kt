@@ -1,6 +1,7 @@
 package rovs.censorship.ru.ui.legacy
 
 import android.content.Context
+import rovs.censorship.ru.BuildConfig
 import rovs.censorship.ru.RovsConstants
 import rovs.censorship.ru.DeployManager
 import rovs.censorship.ru.SshHostKeyStore
@@ -13,7 +14,6 @@ import net.schmizz.sshj.userauth.method.PasswordResponseProvider
 import net.schmizz.sshj.userauth.password.PasswordUtils
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.security.Security
 import java.util.Locale
@@ -595,14 +595,18 @@ internal enum class DeployActionMode(
 ) {
     Install("Начало установки", "install"),
     Update("Начало обновления", "update"),
-    Reinstall("Начало переустановки", "install"),
+    Reinstall("Начало переустановки", "reinstall"),
 }
 
-/** Version of the server binary bundled into the APK (assets/rovs.server-provenance.json). */
-internal fun bundledServerVersion(context: Context): String = runCatching {
-    context.assets.open("rovs.server-provenance.json").bufferedReader().use { it.readText() }
-        .let { JSONObject(it).optString("version").trim() }
-}.getOrDefault("")
+/** Version of the server source used by the same release build. */
+internal fun bundledServerVersion(context: Context): String = BuildConfig.ROVS_SERVER_VERSION
+
+internal fun requireDeployReleaseTag(tag: String): String {
+    if (!tag.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) || tag.equals("latest", ignoreCase = true)) {
+        throw IOException("В APK нет точного тега релиза RoVS. Установите APK из GitHub Releases или соберите с -Provs.releaseTag=<тег>.")
+    }
+    return tag
+}
 
 /** Extracts a comparable numeric version ("v2.5.0" / "2.5.0 (build)" -> "2.5.0"). */
 internal fun comparableServerVersion(raw: String): String =
@@ -666,6 +670,8 @@ internal suspend fun performDeploy(
     var tempDir: File? = null
     try {
         TunnelManager.beginDeployLog("${mode.logTitle} на $host:$port")
+        val releaseTag = requireDeployReleaseTag(BuildConfig.ROVS_RELEASE_TAG)
+        TunnelManager.addDeployInfoLog("Релиз сервера: $releaseTag")
         onProgress(0.02f, "Подключение...")
 
         TunnelManager.addDeployInfoLog("SSH/SFTP используют текущий системный маршрут")
@@ -687,6 +693,9 @@ internal suspend fun performDeploy(
         }
         val serverArchitecture = serverArchitectureForMachine(architectureResult.output)
         TunnelManager.addDeployInfoLog("Архитектура VPS: ${serverArchitecture.displayName}")
+        if (serverArchitecture == ServerArchitecture.ARMV7) {
+            throw IOException("Релиз $releaseTag не содержит серверный бинарник ARMv7. Используйте amd64 или ARM64.")
+        }
 
         onProgress(0.05f, "Подготовка файлов...")
         TunnelManager.addDeployInfoLog("Подготовка файлов установки")
@@ -696,19 +705,7 @@ internal suspend fun performDeploy(
         if (!workingDir.mkdirs() && !workingDir.isDirectory) {
             throw IOException("Не удалось создать временный каталог установки")
         }
-        fun extractAsset(assetName: String): File {
-            val target = File(workingDir, assetName)
-            context.assets.open(assetName).use { input ->
-                FileOutputStream(target).use { output -> input.copyTo(output) }
-            }
-            if (!target.isFile || target.length() == 0L) {
-                throw IOException("Файл $assetName отсутствует или пуст в assets")
-            }
-            return target
-        }
-
         val scriptFile = File(workingDir, "deploy.sh").also { writeDeployScript(context, it) }
-        val serverFile = extractAsset(serverArchitecture.assetName)
         // Update must keep the existing credentials/config: deploy.sh "update" reuses
         // /etc/rovs/rovs.env and deploy-overrides.json on the server.
         val environmentFile = if (mode == DeployActionMode.Update) null else {
@@ -739,32 +736,11 @@ internal suspend fun performDeploy(
         onProgress(0.06f, "Подготовка сервера...")
         sshClient.upload(scriptFile, "/tmp/deploy.sh")
 
-        if (mode == DeployActionMode.Reinstall) {
-            onProgress(0.07f, "Очистка сервера...")
-            TunnelManager.addDeployInfoLog("Очистка RoVS, SQLite-базы и конфигурации на VPS")
-            val purgeResult = sshClient.execResult(
-                rootCommand(
-                    "env ROVS_PEER_PORT=$peerPort ROVS_SSH_PORT=$port ROVS_WEB_PORT=$webPort " +
-                        "bash /tmp/deploy.sh purge",
-                    pass,
-                ),
-                timeout = CMD_TIMEOUT,
-            )
-            if (purgeResult.exitStatus != 0) {
-                throw IOException(
-                    "Очистка сервера завершилась ошибкой (код ${purgeResult.exitStatus}): " +
-                        purgeResult.output.takeLast(240),
-                )
-            }
-            TunnelManager.addDeploySuccessLog("Сервер очищен, начинается чистая установка")
-        }
-
         val secretEnv = if (secretPath.isNotBlank()) "ROVS_WEB_SECRET_PATH=${deployEnvironmentValue(secretPath.trim(), false)} " else ""
         val deployEnvironment =
             "env ${secretEnv}ROVS_PEER_PORT=$peerPort ROVS_SSH_PORT=$port ROVS_WEB_PORT=$webPort ROVS_PUBLIC_IP=${host.trim()} " +
-                "ROVS_DEPLOY_MODE=${deployMode(installInDocker)} ROVS_INSTANCE=${instance.wire}"
-        onProgress(0.10f, "Загрузка нового сервера...")
-        sshClient.upload(serverFile, "/tmp/.rovs-upload-server")
+                "ROVS_DEPLOY_MODE=${deployMode(installInDocker)} ROVS_INSTANCE=${instance.wire} ROVS_RELEASE_TAG=${shellQuote(releaseTag)}"
+        onProgress(0.10f, "Передача конфигурации...")
         environmentFile?.let { sshClient.upload(it, "/tmp/.rovs-upload-web.env") }
         overridesFile?.let { sshClient.upload(it, "/tmp/.rovs-upload-overrides.json") }
 

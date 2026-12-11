@@ -4,9 +4,10 @@ source "$(dirname "$0")/release-common.sh"
 expected="$(main_assets)"
 actual="$(find release-assets -maxdepth 1 -type f -size +0c -printf '%f\n' | sort)"
 test "$actual" = "$expected"
+tag="${ROVS_RELEASE_TAG:?Missing reserved release tag}"
 release="$(matching_release)"
 if [ -n "$release" ]; then
-  tag="$(jq -r '.tag_name' <<< "$release")"
+  test "$(jq -r '.tag_name' <<< "$release")" = "$tag"
   existing="$(release_assets <<< "$release")"
   missing="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$existing"))"
   if [ -z "$missing" ]; then
@@ -21,8 +22,8 @@ if [ -n "$release" ]; then
     gh release upload "$tag" "release-assets/$asset" --clobber
   done <<< "$missing"
 else
-  tag="$(date -u +'%Y.%m.%d.%H.%M')"
-  gh release create "$tag" release-assets/* --draft --target "$GITHUB_SHA" --title "Release $tag" --generate-notes
+  echo "::error::Reserved release $tag for $GITHUB_SHA is missing"
+  exit 1
 fi
 release="$(matching_release)"
 test -n "$release"

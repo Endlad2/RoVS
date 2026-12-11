@@ -675,11 +675,8 @@ internal fun V2DeployScreen(
                         return@launch
                     }
                     val installedVersion = comparableServerVersion(inspection.installedVersion)
-                    if (installedVersion.isNotBlank() && !isNewerVersion(installedVersion, bundledVersion)) {
-                        DeployManager.stopDeploy("Уже актуальная версия")
-                        showDeployToast("На сервере уже актуальная версия v$bundledVersion")
-                        return@launch
-                    }
+                    // Multiple GitHub releases may share the same Cargo version.
+                    // Do not skip a requested deployment just because semver matches.
                     if (installedVersion.isBlank()) {
                         TunnelManager.addDeployWarningLog(
                             "Версия на сервере не определена — будет загружена сборка v$bundledVersion",
@@ -687,7 +684,7 @@ internal fun V2DeployScreen(
                     } else {
                         DeployManager.updateProgress(
                             0.03f,
-                            "Сервер устарел: v$installedVersion → v$bundledVersion",
+                            "Сервер: v$installedVersion → v$bundledVersion (релиз APK)",
                         )
                     }
                 }

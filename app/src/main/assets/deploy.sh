@@ -6,6 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 export TERM="${TERM:-xterm}"
 
 readonly SCRIPT_VERSION="2.5.3"
+readonly RELEASE_TAG="${ROVS_RELEASE_TAG:-}"
 
 # Which server this run installs (the app picks it after `inventory`). main = the standard place: the stock layout (rovs1,
 # /etc/rovs, rovs.service) — install, update, or replace what runs there. side = a second, independent server (rovs25)
@@ -987,8 +988,43 @@ validate_candidate_environment() {
         die "В deploy-конфигурации отсутствует main_password" "$EXIT_PREFLIGHT_FAILED"
 }
 
+validate_release_tag() {
+    [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] &&
+        [[ "${RELEASE_TAG,,}" != latest ]] ||
+        die "Требуется точный ROVS_RELEASE_TAG из APK, не latest" "$EXIT_INVALID_ARGUMENT"
+}
+
+download_release_binary() {
+    DEPLOY_PHASE="preflight"
+    validate_release_tag
+    local asset url candidate
+    case "$(uname -m)" in
+        x86_64|amd64) asset=server-linux-amd64 ;;
+        aarch64|arm64) asset=server-linux-arm64 ;;
+        *) die "Релиз $RELEASE_TAG не содержит серверный бинарник для $(uname -m)" "$EXIT_PREFLIGHT_FAILED" ;;
+    esac
+    url="https://github.com/Endlad2/RoVS/releases/download/$RELEASE_TAG/$asset"
+    rm -f -- "$UPLOAD_BINARY"
+    candidate="$(mktemp /tmp/.rovs-release.XXXXXX)" || die "Не удалось создать временный файл" "$EXIT_PREFLIGHT_FAILED"
+    log_info "Загрузка сервера из релиза $RELEASE_TAG: $asset"
+    if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --retry 3 --connect-timeout 15 --max-time 180 --output "$candidate" "$url"; then
+        rm -f -- "$candidate"
+        die "Не удалось скачать $asset из релиза $RELEASE_TAG (без fallback на latest)" "$EXIT_PREFLIGHT_FAILED"
+    fi
+    if [ ! -s "$candidate" ] || [ "$(od -An -tx1 -N4 "$candidate" | tr -d '[:space:]')" != 7f454c46 ]; then
+        rm -f -- "$candidate"
+        die "Релиз $RELEASE_TAG вернул невалидный ELF-бинарник" "$EXIT_PREFLIGHT_FAILED"
+    fi
+    if ! chmod 0755 "$candidate" || ! mv -fT -- "$candidate" "$UPLOAD_BINARY"; then
+        rm -f -- "$candidate"
+        die "Не удалось подготовить бинарник релиза $RELEASE_TAG" "$EXIT_PREFLIGHT_FAILED"
+    fi
+}
+
 prepare_uploaded_release() {
     DEPLOY_PHASE="preflight"
+    download_release_binary
     if [ "$PRESERVE_CONFIG" = "1" ]; then
         # An update uploads neither file (the app keeps the server's own), so one already in /tmp is a leftover — maybe
         # the other instance's, from a deploy cut off after its upload: this instance's own config always wins.
@@ -3068,7 +3104,7 @@ main() {
             log_info "Конфигурация, SQLite-база и сертификаты RoVS удалены"
             echo "ROVS_PURGE_OK"
             ;;
-        install|--install|-i|update|--update|-up)
+        install|--install|-i|update|--update|-up|reinstall)
             DEPLOY_PHASE="validation"
             case "$DEPLOY_MODE" in
                 systemd|docker) ;;
@@ -3079,6 +3115,7 @@ main() {
             validate_port "ROVS_WEB_PORT" "$WEB_PORT"
             validate_positive_seconds "ROVS_DOCKER_BUILD_TIMEOUT_SECONDS" "$DOCKER_BUILD_TIMEOUT_SECONDS"
             validate_distinct_network_ports
+            validate_release_tag
 
             local total_started=$SECONDS
             detect_os
@@ -3097,6 +3134,10 @@ main() {
             fi
             DEPLOY_PHASE="cutover"
             run_timed "переключение runtime" rovs_cleanup
+            if [ "$action" = reinstall ]; then
+                rm -rf -- "$ROVS_CONFIG_DIR"
+                log_info "Конфигурация, SQLite-база и сертификаты RoVS удалены"
+            fi
             run_timed "preflight" run_platform_preflight
             detect_firewall
             run_timed "NAT/firewall" setup_nat_and_firewall

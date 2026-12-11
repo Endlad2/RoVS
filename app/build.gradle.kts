@@ -42,6 +42,14 @@ val releaseSigningProblems = mutableListOf<String>().apply {
 }
 val releaseSigningReady = releaseSigningProblems.isEmpty()
 
+// Release identity is independent from the marketing versionName.
+val rovsReleaseTag = providers.gradleProperty("rovs.releaseTag").orElse("").get()
+require(rovsReleaseTag.isEmpty() || rovsReleaseTag.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")) && !rovsReleaseTag.equals("latest", ignoreCase = true)) {
+    "rovs.releaseTag must be an exact GitHub release tag (not latest)"
+}
+val rovsServerVersion = rootProject.file("rust-server/Cargo.toml").readLines()
+    .first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val selectedAbis = providers.gradleProperty("rovs.abis").orNull
     ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.distinct()
@@ -74,6 +82,8 @@ android {
         targetSdk = 37
         versionCode = 239
         versionName = "3.0.0"
+        buildConfigField("String", "ROVS_RELEASE_TAG", "\"$rovsReleaseTag\"")
+        buildConfigField("String", "ROVS_SERVER_VERSION", "\"$rovsServerVersion\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
