@@ -2,8 +2,10 @@
 set -euo pipefail
 source "$(dirname "$0")/release-common.sh"
 mkdir -p apple-release-assets
-install -m 755 apple-artifacts/macos/client apple-release-assets/client-macos-x86_64
+install -m 755 apple-artifacts/macos/client-universal apple-release-assets/client-macos-universal
+install -m 755 apple-artifacts/macos/client-x86_64 apple-release-assets/client-macos-x86_64
 install -m 644 apple-artifacts/ios/librovs_ios_core.a apple-release-assets/librovs_ios_core.a
+test -s apple-release-assets/client-macos-universal
 test -s apple-release-assets/client-macos-x86_64
 test -s apple-release-assets/librovs_ios_core.a
 expected_main="$(main_assets)"
@@ -30,7 +32,7 @@ missing="$(comm -23 <(printf '%s\n' "$expected_all") <(printf '%s\n' "$actual"))
 if [ -n "$missing" ]; then
   while IFS= read -r asset; do
     case "$asset" in
-      client-macos-x86_64|librovs_ios_core.a)
+      client-macos-universal|client-macos-x86_64|librovs_ios_core.a)
         gh release upload "$tag" "apple-release-assets/$asset"
         ;;
       *) echo "::error::Unexpected missing asset $asset"; exit 1 ;;
